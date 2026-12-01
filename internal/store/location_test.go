@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/url"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -162,5 +163,136 @@ func TestTheRoutersConnectionIsASecretKeptOnThisServer(t *testing.T) {
 	}
 	if c, _ := s.LocationConnection(); c != nil {
 		t.Errorf("connection after deleting = %+v", c)
+	}
+}
+
+// A peer in a location that was removed, one that never chose and one that chose
+// the default are all, as far as anyone can tell, in the default location, and
+// sort together.
+func TestPeersSortByLocationInTheOrderTheCallerGives(t *testing.T) {
+	s := newTestStore(t)
+	now := time.Now().UnixMilli()
+	for _, p := range []struct{ id, name, loc string }{
+		{"a", "alice", "usa1"}, {"b", "bob", ""}, {"c", "carol", "uk01"},
+		{"d", "dave", "usa1"}, {"e", "erin", "gone"}, {"f", "frank", "default"},
+	} {
+		mustPeer(t, s, &Peer{ID: p.id, Name: p.name, AllowedIPs: "10.0.0." + p.id + "/32"})
+		if p.loc != "" {
+			if err := s.SetPeerLocation(p.id, p.loc); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	names := func(desc bool) string {
+		t.Helper()
+		list, _, err := s.ListPeers(PeerFilter{
+			Scope: adminScope(), Now: now, Sort: "location", Desc: desc,
+			// UK, then the default, then USA.
+			LocationOrder: []string{"uk01", DefaultChoice, "usa1"},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out []string
+		for _, p := range list {
+			out = append(out, p.Name)
+		}
+		return strings.Join(out, " ")
+	}
+	// Within a location, by name, whichever way the sort runs.
+	if got, want := names(false), "carol bob erin frank alice dave"; got != want {
+		t.Errorf("ascending = %q, want %q", got, want)
+	}
+	if got, want := names(true), "alice dave bob erin frank carol"; got != want {
+		t.Errorf("descending = %q, want %q", got, want)
+	}
+
+	// With no order given there is nothing to sort by, and the peers still come
+	// back, by name.
+	list, _, err := s.ListPeers(PeerFilter{Scope: adminScope(), Now: now, Sort: "location"})
+	if err != nil || len(list) != 6 || list[0].Name != "alice" {
+		t.Errorf("no order given: %d peers %v (%v), want all six, by name", len(list), list, err)
+	}
+
+	// With no locations set up the order is just the default, which every peer
+	// is in, and the peers come back by name.
+	list, _, err = s.ListPeers(PeerFilter{
+		Scope: adminScope(), Now: now, Sort: "location", LocationOrder: []string{DefaultChoice},
+	})
+	if err != nil || len(list) != 6 || list[0].Name != "alice" {
+		t.Errorf("only the default: %d peers %v (%v), want all six, by name", len(list), list, err)
+	}
+
+	// Paging goes through the same order.
+	page, total, err := s.ListPeers(PeerFilter{
+		Scope: adminScope(), Now: now, Sort: "location", PageSize: 2, Page: 2,
+		LocationOrder: []string{"uk01", DefaultChoice, "usa1"},
+	})
+	if err != nil || total != 6 || len(page) != 2 || page[0].Name != "erin" || page[1].Name != "frank" {
+		t.Errorf("page 2 = %v of %d (%v)", page, total, err)
+	}
+}
+
+func TestSortingByLocationIsAcceptedByTheAPI(t *testing.T) {
+	for _, f := range SortableFields() {
+		if f == "location" {
+			return
+		}
+	}
+	t.Error("location is not among the sort fields")
+}
+
+func TestCountingPeersByLocation(t *testing.T) {
+	s := newTestStore(t)
+	now := time.Now().UnixMilli()
+	for _, p := range []struct{ id, loc string }{
+		{"a", "usa1"}, {"b", "usa1"}, {"c", "usa1"}, {"d", ""}, {"e", "uk01"}, {"f", "default"},
+	} {
+		mustPeer(t, s, &Peer{ID: p.id, Name: p.id, AllowedIPs: "10.0.0." + p.id + "/32"})
+		if p.loc != "" {
+			if err := s.SetPeerLocation(p.id, p.loc); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	// a, d and f are connected to this server and b to another; c and e are not.
+	if err := s.ApplyUsageDeltas([]UsageDelta{
+		{PeerID: "a", TX: 1, LastHandshakeAt: now - 1_000},
+		{PeerID: "d", TX: 1, LastHandshakeAt: now - 1_000},
+		{PeerID: "f", TX: 1, LastHandshakeAt: now - 1_000},
+		{PeerID: "c", TX: 1, LastHandshakeAt: now - 20*60_000},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ReplaceServerUsage("far", now, []ServerUsage{{PeerID: "b", TX: 1, LastHandshakeAt: now - 1_000}}); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := s.CountByLocation(adminScope(), now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]LocationCount{
+		"usa1":    {Peers: 3, Online: 2}, // connected anywhere in the fleet counts
+		"":        {Peers: 1, Online: 1},
+		"uk01":    {Peers: 1},
+		"default": {Peers: 1, Online: 1},
+	}
+	if len(got) != len(want) {
+		t.Fatalf("counts = %+v, want %+v", got, want)
+	}
+	for k, w := range want {
+		if got[k] != w {
+			t.Errorf("%q = %+v, want %+v", k, got[k], w)
+		}
+	}
+
+	// Within the caller's scope, as every other count is.
+	scoped, err := s.CountByLocation(Scope{PeerID: "a", Role: "user"}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := scoped["usa1"].Peers; n != 1 || len(scoped) != 1 {
+		t.Errorf("a customer's counts = %+v, want only its own peer", scoped)
 	}
 }

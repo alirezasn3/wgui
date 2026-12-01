@@ -278,6 +278,15 @@ export interface StatusCounts {
 	onlineAnywhere: number;
 }
 
+/** How many peers chose a location, and how many of them are connected. */
+export interface LocationCount {
+	key: string;
+	label: string;
+	peers: number;
+	/** Connected to any server in the fleet. */
+	online: number;
+}
+
 export interface ServerStatus {
 	interface: string;
 	listenPort: number;
@@ -287,6 +296,8 @@ export interface ServerStatus {
 	usage: number;
 	groups: number;
 	recent: UsageWindows;
+	/** Absent when there are no locations to choose between. */
+	locations?: LocationCount[];
 }
 
 export interface IPInfo {

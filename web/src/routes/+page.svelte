@@ -211,6 +211,62 @@
 		</div>
 	</section>
 
+	{#if status.locations?.length}
+		{@const where = status.locations}
+		{@const connected = where.reduce((n, l) => n + l.online, 0)}
+		<section class="card mb-5 overflow-hidden">
+			<header
+				class="flex items-center justify-between border-b px-4 py-2.5"
+				style="border-color: var(--border)"
+			>
+				<h2 class="text-sm font-semibold">Connected by location</h2>
+				<a
+					href="/peers?sort=location"
+					class="text-xs hover:underline"
+					style="color: var(--primary)"
+				>
+					Peers by location
+				</a>
+			</header>
+			<div class="divide-y" style="border-color: var(--border)">
+				{#each where as l (l.key)}
+					<div
+						class="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-1.5 px-4 py-2.5 sm:grid-cols-[minmax(0,12rem)_minmax(0,1fr)_auto]"
+						style="border-color: var(--border)"
+					>
+						<span class="truncate text-sm font-medium" title={l.label}>{l.label}</span>
+						<div
+							class="order-last col-span-2 h-1.5 overflow-hidden rounded-full sm:order-none sm:col-span-1"
+							style="background: var(--surface-3)"
+							role="img"
+							aria-label="{l.online} of the {connected} connected"
+						>
+							<div
+								class="h-full rounded-full transition-[width]"
+								style="width: {connected
+									? (l.online / connected) * 100
+									: 0}%; background: var(--success)"
+							></div>
+						</div>
+						<span class="text-right text-sm tabular-nums">
+							<span class="font-semibold">{l.online}</span>
+							<span class="text-xs" style="color: var(--text-muted)">
+								connected of {l.peers}
+							</span>
+						</span>
+					</div>
+				{/each}
+			</div>
+			<p
+				class="border-t px-4 py-2 text-[11px]"
+				style="border-color: var(--border); color: var(--text-faint)"
+			>
+				By what each peer chose, across the fleet. The first row is those who chose it, never chose,
+				or chose a place that has been removed.
+			</p>
+		</section>
+	{/if}
+
 	<div class="mb-5 grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
 		<!-- Five cards fill no two- or three-column grid evenly, so this one widens
 		     to keep the rows whole until there is room for all five in one. -->

@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 )
 
@@ -195,17 +196,23 @@ func (s *Store) Owners() ([]Owner, int, error) {
 
 // PeerFilter describes one page of the peer list.
 type PeerFilter struct {
-	Scope    Scope
-	Search   string // matches name, allowed IP or public key
-	Status   string // active | disabled | expired | quota | online | offline | never
-	GroupID  *int64 // -1 selects peers with no group
-	Role     string
-	OwnerID  string // NoOwner selects peers nobody owns
-	Sort     string // name | expiry | usage | remaining | handshake | status | created
-	Desc     bool
-	Page     int // 1-based
-	PageSize int // <= 0 returns every match, used when sorting on live speed
-	Now      int64
+	Scope   Scope
+	Search  string // matches name, allowed IP or public key
+	Status  string // active | disabled | expired | quota | online | offline | never
+	GroupID *int64 // -1 selects peers with no group
+	Role    string
+	OwnerID string // NoOwner selects peers nobody owns
+	Sort    string // name | expiry | usage | remaining | handshake | status | created
+	// LocationOrder is the order a sort by location puts the locations in: their
+	// keys, with DefaultChoice where the default one goes. Which comes first is
+	// a matter of what they are called, which the store does not know. A peer
+	// whose location is not in it — one that never chose, or chose one that has
+	// been removed — is in the default.
+	LocationOrder []string
+	Desc          bool
+	Page          int // 1-based
+	PageSize      int // <= 0 returns every match, used when sorting on live speed
+	Now           int64
 }
 
 // peerSortColumns maps a sort key to the ORDER BY expressions it expands to.
@@ -233,7 +240,32 @@ func SortableFields() []string {
 	for k := range peerSortColumns {
 		out = append(out, k)
 	}
-	return append(out, "speed")
+	return append(out, "speed", "location")
+}
+
+// locationRank is the ORDER BY expression for a sort by location: each key's
+// place in the order, and the default's for anything else.
+func locationRank(order []string) (string, []any) {
+	if len(order) == 0 {
+		// Not a bare 0, nor (0): SQLite reads those as a column number.
+		return "CAST(0 AS INTEGER)", nil
+	}
+	fallback := len(order)
+	var whens strings.Builder
+	var args []any
+	for i, key := range order {
+		if key == DefaultChoice {
+			fallback = i
+			continue
+		}
+		whens.WriteString(" WHEN ? THEN " + strconv.Itoa(i))
+		args = append(args, key)
+	}
+	if len(args) == 0 {
+		// Everyone is in the default, and a CASE needs a WHEN.
+		return "CAST(0 AS INTEGER)", nil
+	}
+	return "CASE location" + whens.String() + " ELSE " + strconv.Itoa(fallback) + " END", args
 }
 
 // ListPeers returns one page of peers plus the total number of matches.
@@ -298,7 +330,13 @@ func (s *Store) ListPeers(f PeerFilter) ([]*Peer, int, error) {
 	}
 
 	exprs, ok := peerSortColumns[f.Sort]
-	if !ok {
+	var orderArgs []any
+	switch {
+	case f.Sort == "location":
+		var rank string
+		rank, orderArgs = locationRank(f.LocationOrder)
+		exprs = []string{rank}
+	case !ok:
 		exprs = peerSortColumns["name"]
 	}
 	dir := "ASC"
@@ -312,6 +350,10 @@ func (s *Store) ListPeers(f PeerFilter) ([]*Peer, int, error) {
 	// Break ties on name so paging is stable.
 	terms = append(terms, "name COLLATE NOCASE ASC")
 	orderBy := " ORDER BY " + strings.Join(terms, ", ")
+
+	// Parameters bind by position, and this is where they appear in the
+	// statement: after the filter's, before the page's.
+	args = append(args, orderArgs...)
 
 	limit := ""
 	if f.PageSize > 0 {
@@ -769,6 +811,44 @@ func (s *Store) CountPeers(scope Scope, now int64) (StatusCounts, error) {
 	).Scan(&c.Total, &c.Active, &c.Disabled, &c.Expired, &c.Quota,
 		&c.Online, &c.OnlineAnywhere, &c.Usage)
 	return c, err
+}
+
+// LocationCount is how many peers chose one location, and how many of them are
+// connected to a server in the fleet.
+type LocationCount struct {
+	Peers  int
+	Online int
+}
+
+// CountByLocation tallies the caller's peers by what they chose, which is the
+// raw choice: "" for a peer that never chose, DefaultChoice for one that chose
+// none, a key otherwise, including a key that has since been removed. Which of
+// those are in the default location is for the caller, who knows what is
+// configured.
+func (s *Store) CountByLocation(scope Scope, now int64) (map[string]LocationCount, error) {
+	args := []any{now, now, now - onlineWindowMS}
+	where := ""
+	if w, a := scope.where(); w != "" {
+		where = " WHERE " + w
+		args = append(args, a...)
+	}
+	rows, err := s.db.Query(peerCTE+`
+		SELECT location, COUNT(*), COALESCE(SUM(last_handshake_at >= ?), 0)
+		FROM v`+where+` GROUP BY location`, args...)
+	if err != nil {
+		return nil, fmt.Errorf("count peers by location: %w", err)
+	}
+	defer rows.Close()
+	out := map[string]LocationCount{}
+	for rows.Next() {
+		var key string
+		var c LocationCount
+		if err := rows.Scan(&key, &c.Peers, &c.Online); err != nil {
+			return nil, err
+		}
+		out[key] = c
+	}
+	return out, rows.Err()
 }
 
 // CountGroups returns how many groups the caller can see.

@@ -66,6 +66,17 @@ type statusResponse struct {
 	// Recent is what this server carried over the last hour, day, week and
 	// month.
 	Recent store.UsageWindows `json:"recent"`
+	// Locations is how many peers chose each location and how many of them are
+	// connected, when there are locations to choose between.
+	Locations []locationCount `json:"locations,omitempty"`
+}
+
+type locationCount struct {
+	Key   string `json:"key"`
+	Label string `json:"label"`
+	Peers int    `json:"peers"`
+	// Online counts those connected to any server in the fleet.
+	Online int `json:"online"`
 }
 
 type statusCounts struct {
@@ -115,6 +126,7 @@ func (s *Server) getStatus(c echo.Context) error {
 		res.Groups = groups
 	}
 	res.Recent = s.recentUsage()
+	res.Locations = s.locationCounts(cl.Scope())
 
 	return c.JSON(http.StatusOK, res)
 }

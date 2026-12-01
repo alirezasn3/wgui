@@ -59,16 +59,19 @@ func (s *Server) listPeers(c echo.Context) error {
 	cl := caller(c)
 
 	filter := store.PeerFilter{
-		Scope:    cl.Scope(),
-		Search:   c.QueryParam("search"),
-		Status:   c.QueryParam("status"),
-		Role:     c.QueryParam("role"),
-		OwnerID:  c.QueryParam("owner"),
-		Sort:     c.QueryParam("sort"),
-		Desc:     c.QueryParam("order") == "desc",
-		Page:     queryInt(c, "page", 1),
-		PageSize: queryInt(c, "pageSize", 50),
-		Now:      nowMS(),
+		Scope:   cl.Scope(),
+		Search:  c.QueryParam("search"),
+		Status:  c.QueryParam("status"),
+		Role:    c.QueryParam("role"),
+		OwnerID: c.QueryParam("owner"),
+		Sort:    c.QueryParam("sort"),
+		// What a sort by location goes by is what the locations are called
+		// now, which only settings know.
+		LocationOrder: s.Settings().Locations.SortOrder(),
+		Desc:          c.QueryParam("order") == "desc",
+		Page:          queryInt(c, "page", 1),
+		PageSize:      queryInt(c, "pageSize", 50),
+		Now:           nowMS(),
 	}
 	if filter.PageSize > 500 {
 		filter.PageSize = 500

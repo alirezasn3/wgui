@@ -16,6 +16,7 @@
 	import StatusTag from '$lib/components/StatusTag.svelte';
 	import UsageBar from '$lib/components/UsageBar.svelte';
 	import { effectiveLimits, handshake, relative, speed } from '$lib/format';
+	import { locations } from '$lib/locations.svelte';
 	import type { Group, Owner, Peer, PeerBulkAction } from '$lib/types';
 	import { onMount } from 'svelte';
 
@@ -158,9 +159,13 @@
 		}
 	}
 
+	// A column of the same word on every row is noise until there is a choice.
+	let showLocation = $derived((locations.view?.locations.length ?? 0) > 0);
+
 	onMount(() => {
 		void loadSupporting();
 		void loadOwners();
+		void locations.load();
 
 		// Deep link from the dashboard: ?open=<peer id>
 		const open = page.url.searchParams.get('open');
@@ -493,6 +498,16 @@
 						onsort={onSort}
 						class="w-[140px] max-xl:hidden"
 					/>
+					{#if showLocation}
+						<SortHeader
+							label="Location"
+							field="location"
+							{sort}
+							{order}
+							onsort={onSort}
+							class="w-[120px] max-xl:hidden"
+						/>
+					{/if}
 					{#if isAdmin}
 						<SortHeader
 							label="Owner"
@@ -613,6 +628,17 @@
 								</span>
 							{/if}
 						</td>
+						{#if showLocation}
+							<td
+								class="w-[120px] px-3 py-2 text-xs max-xl:hidden"
+								style="color: var(--text-muted)"
+								title={peer.location
+									? undefined
+									: 'Has not chosen, so its address list entries are left as they are'}
+							>
+								<span class="block truncate">{locations.label(peer.location)}</span>
+							</td>
+						{/if}
 						{#if isAdmin}
 							<td class="w-[130px] px-3 py-2 text-xs max-lg:hidden">
 								{#if peer.ownerName}

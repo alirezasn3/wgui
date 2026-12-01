@@ -4,6 +4,28 @@ Each version's section becomes its release notes on GitHub, and is what a
 running panel shows an admin before installing the update. Newest first;
 `make release` refuses a tag that has no section here.
 
+## v2.6.0
+
+### Added
+
+- **Sort peers by location.** With locations set up, the Peers table has a
+  *Location* column you can sort on. It sorts by the names customers see, the
+  default's among them and ignoring case, and peers in the same place by name.
+  Renaming a place moves it in the order; nobody has to choose again. Like Handshake
+  it is hidden on narrow screens, and the sort can be bookmarked
+  (`/peers?sort=location`).
+- **Who is connected to which location.** The dashboard has a *Connected by
+  location* section: for each place, how many of its peers are connected now,
+  anywhere in the fleet, of how many chose it, and its share of everyone connected.
+  The default comes first and the rest in the order you put them in. It counts what
+  peers chose in wgui, so a peer you put in a list by hand and that never chose is
+  counted under the default. It is not shown until there is a location to choose.
+
+### Upgrading
+
+Nothing to do: the database is unchanged, and nothing appears until locations are set
+up under Settings → Locations.
+
 ## v2.5.0
 
 ### Added

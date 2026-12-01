@@ -58,6 +58,40 @@ func (s *Server) getLocations(c echo.Context) error {
 	})
 }
 
+// locationCounts is how many of the caller's peers are in each location and how
+// many of those are connected: the default first, then the others in the order
+// the operator put them in. A peer that never chose, chose the default, or chose
+// a location that has since been removed is in the default. Nothing is counted
+// when there are no locations to choose between.
+func (s *Server) locationCounts(scope store.Scope) []locationCount {
+	loc := s.Settings().Locations
+	if len(loc.Items) == 0 {
+		return nil
+	}
+	raw, err := s.store.CountByLocation(scope, nowMS())
+	if err != nil {
+		s.log.Error("counting peers by location failed", "error", err)
+		return nil
+	}
+
+	out := make([]locationCount, 0, len(loc.Items)+1)
+	out = append(out, locationCount{Key: store.DefaultChoice, Label: loc.DefaultLabel})
+	index := map[string]int{}
+	for _, it := range loc.Items {
+		index[it.Key] = len(out)
+		out = append(out, locationCount{Key: it.Key, Label: it.Label})
+	}
+	for key, n := range raw {
+		i, ok := index[key]
+		if !ok {
+			i = 0
+		}
+		out[i].Peers += n.Peers
+		out[i].Online += n.Online
+	}
+	return out
+}
+
 type peerLocationRequest struct {
 	Location string `json:"location"`
 }

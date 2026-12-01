@@ -113,3 +113,19 @@ func TestANodeFollowsTheMastersLocations(t *testing.T) {
 		t.Errorf("adopted = %+v", adopted.Locations)
 	}
 }
+
+// A sort by location is by what customers read, the default's name among them.
+func TestLocationsSortByWhatTheyAreCalled(t *testing.T) {
+	l := LocationSettings{DefaultLabel: "germany", Items: []Location{
+		{Key: "k1", Label: "USA", List: "usa"}, {Key: "k2", Label: "Austria", List: "at"},
+		{Key: "k3", Label: "آمریکا", List: "us2"}, {Key: "k4", Label: "UK", List: "uk"},
+	}}
+	got := strings.Join(l.SortOrder(), " ")
+	// Case does not matter, and Persian comes after Latin as its code points do.
+	if want := "k2 " + DefaultLocationKey + " k4 k1 k3"; got != want {
+		t.Errorf("order = %q, want %q", got, want)
+	}
+	if only := (LocationSettings{DefaultLabel: "x"}).SortOrder(); len(only) != 1 || only[0] != DefaultLocationKey {
+		t.Errorf("with no locations the order is %v, want just the default", only)
+	}
+}

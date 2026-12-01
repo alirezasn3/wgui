@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"wgui/internal/config"
 	"wgui/internal/location"
@@ -297,5 +298,122 @@ func TestANodeCarriesAChoiceButKeepsItsOwnRouter(t *testing.T) {
 
 	if got := strings.Join(master.requests, "|"); got != "PUT /api/peers/c/location as c" {
 		t.Errorf("master received %q, want only the choice", got)
+	}
+}
+
+func (f *fixture) chose(peer, key string) {
+	f.t.Helper()
+	if err := f.store.SetPeerLocation(peer, key); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
+func (f *fixture) peerNames(target string) string {
+	f.t.Helper()
+	var res struct{ Peers []struct{ Name string } }
+	f.decode(f.as("10.0.0.2", http.MethodGet, target, ""), &res)
+	var names []string
+	for _, p := range res.Peers {
+		names = append(names, p.Name)
+	}
+	return strings.Join(names, " ")
+}
+
+// The peers are sorted by what the locations are called: Germany (the default),
+// then UK, then USA, whichever order they were added in.
+func TestPeersSortByLocationByName(t *testing.T) {
+	f, _ := locationFixture(t)
+	f.peer("admin", "admin", "10.0.0.2/32", config.RoleAdmin, nil)
+	f.peer("amy", "amy", "10.0.0.3/32", config.RoleUser, nil)
+	f.peer("ben", "ben", "10.0.0.4/32", config.RoleUser, nil)
+	f.peer("cat", "cat", "10.0.0.5/32", config.RoleUser, nil)
+	f.peer("dan", "dan", "10.0.0.6/32", config.RoleUser, nil)
+	f.chose("amy", "usa1")
+	f.chose("ben", "uk01")
+	f.chose("dan", "removed") // a location that no longer exists is the default
+
+	if got, want := f.peerNames("/api/peers?sort=location"), "admin cat dan ben amy"; got != want {
+		t.Errorf("ascending = %q, want %q", got, want)
+	}
+	if got, want := f.peerNames("/api/peers?sort=location&order=desc"), "amy ben admin cat dan"; got != want {
+		t.Errorf("descending = %q, want %q", got, want)
+	}
+	// Renaming a location moves it in the order without anyone choosing again.
+	s := f.srv.Settings()
+	s.Locations.Items[1].Label = "Zimbabwe" // was UK
+	if err := f.store.SaveSettings(s); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.srv.ReloadSettings(); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := f.peerNames("/api/peers?sort=location"), "admin cat dan amy ben"; got != want {
+		t.Errorf("after renaming = %q, want %q", got, want)
+	}
+}
+
+func TestTheDashboardCountsWhoIsConnectedToEachLocation(t *testing.T) {
+	f, _ := locationFixture(t)
+	f.peer("admin", "admin", "10.0.0.2/32", config.RoleAdmin, nil)
+	for i, name := range []string{"a", "b", "c", "d", "e"} {
+		f.peer(name, name, "10.0.0."+string(rune('3'+i))+"/32", config.RoleUser, nil)
+	}
+	f.chose("a", "usa1")
+	f.chose("b", "usa1")
+	f.chose("c", "uk01")
+	f.chose("d", "removed") // in the default, as far as anyone can tell
+	// e never chose: also the default.
+	now := time.Now().UnixMilli()
+	if err := f.store.ApplyUsageDeltas([]store.UsageDelta{
+		{PeerID: "a", TX: 1, LastHandshakeAt: now - 1_000},
+		{PeerID: "b", TX: 1, LastHandshakeAt: now - 3_600_000}, // not any more
+		{PeerID: "d", TX: 1, LastHandshakeAt: now - 1_000},
+		{PeerID: "e", TX: 1, LastHandshakeAt: now - 1_000},
+		{PeerID: "admin", TX: 1, LastHandshakeAt: now - 1_000},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	type row struct {
+		Key, Label    string
+		Peers, Online int
+	}
+	var status struct{ Locations []row }
+	f.decode(f.as("10.0.0.2", http.MethodGet, "/api/status", ""), &status)
+	// The default first, then the others as the operator ordered them.
+	want := []row{
+		{"default", "Germany", 3, 3}, // the admin, d (removed location) and e (never chose)
+		{"usa1", "USA", 2, 1},
+		{"uk01", "UK", 1, 0},
+	}
+	if len(status.Locations) != len(want) {
+		t.Fatalf("locations = %+v, want %+v", status.Locations, want)
+	}
+	for i, w := range want {
+		if status.Locations[i] != w {
+			t.Errorf("row %d = %+v, want %+v", i, status.Locations[i], w)
+		}
+	}
+}
+
+func TestTheDashboardSaysNothingOfLocationsWhenThereAreNone(t *testing.T) {
+	f := newFixture(t)
+	f.peer("admin", "admin", "10.0.0.2/32", config.RoleAdmin, nil)
+	rec := f.as("10.0.0.2", http.MethodGet, "/api/status", "")
+	var status map[string]any
+	f.decode(rec, &status)
+	if l, present := status["locations"]; present && l != nil {
+		t.Errorf("locations = %v, want none to be offered when none are set up", l)
+	}
+}
+
+// With no locations to choose between, sorting by location is harmless: it is
+// what a bookmarked link does after the locations are taken away.
+func TestSortingByLocationWithNoLocationsStillListsThePeers(t *testing.T) {
+	f := newFixture(t)
+	f.peer("admin", "admin", "10.0.0.2/32", config.RoleAdmin, nil)
+	f.peer("amy", "amy", "10.0.0.3/32", config.RoleUser, nil)
+	if got, want := f.peerNames("/api/peers?sort=location"), "admin amy"; got != want {
+		t.Errorf("peers = %q, want %q", got, want)
 	}
 }

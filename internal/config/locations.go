@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"regexp"
+	"sort"
 	"strings"
 	"unicode/utf8"
 )
@@ -155,4 +156,21 @@ func clipRunes(s string, n int) string {
 		return string(r[:n])
 	}
 	return s
+}
+
+// SortOrder is every location's key, the default's included, in the order of
+// what they are called, ignoring case. It is what a list of peers is sorted by
+// when it is sorted by location.
+func (l LocationSettings) SortOrder() []string {
+	type named struct{ key, label string }
+	all := []named{{DefaultLocationKey, strings.ToLower(l.DefaultLabel)}}
+	for _, it := range l.Items {
+		all = append(all, named{it.Key, strings.ToLower(it.Label)})
+	}
+	sort.SliceStable(all, func(i, j int) bool { return all[i].label < all[j].label })
+	keys := make([]string, len(all))
+	for i, n := range all {
+		keys[i] = n.key
+	}
+	return keys
 }
