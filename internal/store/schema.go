@@ -9,7 +9,7 @@ import (
 )
 
 // schemaVersion is bumped whenever a new migration is appended to migrations.
-const schemaVersion = 10
+const schemaVersion = 11
 
 // migrations[i] upgrades the database from user_version i to i+1.
 var migrations = []string{
@@ -295,6 +295,24 @@ CREATE TABLE telegram_warned (
 	// a table of its own, because that is what replicates to the nodes.
 	`
 ALTER TABLE peers ADD COLUMN location TEXT NOT NULL DEFAULT '';
+`,
+	// v10 -> v11: what each peer carried, by the hour, kept for a month and
+	// labelled with the server that carried it. Servers write only their own
+	// rows; a master also holds what its nodes report, as whole hours that
+	// replace the node's earlier figure for the same hour, so a report that is
+	// repeated, late or out of order costs nothing. Deleting a peer takes its
+	// history with it; resetting what it has used does not, because what it
+	// carried did happen.
+	`
+CREATE TABLE peer_traffic (
+    peer_id   TEXT    NOT NULL REFERENCES peers(id) ON DELETE CASCADE,
+    server_id TEXT    NOT NULL,
+    hour      INTEGER NOT NULL,   -- unix ms at the start of the hour
+    tx        INTEGER NOT NULL DEFAULT 0,
+    rx        INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (peer_id, server_id, hour)
+) WITHOUT ROWID;
+CREATE INDEX idx_peer_traffic_hour ON peer_traffic (server_id, hour);
 `,
 }
 

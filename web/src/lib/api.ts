@@ -4,6 +4,7 @@ import type {
 	Peer,
 	PeerBulkAction,
 	ServerStatus,
+	TrafficSeries,
 	Session,
 	Monitor,
 	Node,
@@ -146,6 +147,11 @@ export interface PeerBulkInput {
 export const api = {
 	session: () => request<Session>('/session'),
 	status: () => request<ServerStatus>('/status'),
+	/** What this server carried. window: hour | day | week | month. */
+	traffic: (window: string) => request<TrafficSeries>(`/traffic?window=${window}`),
+	/** What a peer carried through every server. window: day | week | month. */
+	peerTraffic: (id: string, window: string) =>
+		request<TrafficSeries>(`/peers/${encodeURIComponent(id)}/traffic?window=${window}`),
 
 	system: () => request<SystemStatus>('/system'),
 	telegramStatus: () => request<TelegramStatus>('/telegram'),

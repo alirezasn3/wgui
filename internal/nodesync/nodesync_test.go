@@ -1,11 +1,21 @@
 package nodesync
 
 import (
+	"context"
+	"encoding/json"
 	"errors"
+	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
+	"time"
+
+	"wgui/internal/api"
+	"wgui/internal/store"
 )
 
 // The transport errors a node hits are accurate and unhelpful: they say what
@@ -116,5 +126,132 @@ func TestSyncFailureNamesTheAddressThatAnswered(t *testing.T) {
 	// on its own, and an empty address would only add noise.
 	if got := withRemote(err, nil); got.Error() != err.Error() {
 		t.Errorf("added an address that was never known: %v", got)
+	}
+}
+
+// A fake master that records what the node sent and answers as told.
+type fakeMaster struct {
+	mu       sync.Mutex
+	requests []api.SyncRequest
+	// historyFrom is what to answer; nil answers as a master that does not know
+	// of history does.
+	historyFrom *int64
+	// peers are what the master says the node should be serving, as a real
+	// master does: a node drops any peer its master does not list.
+	peers []*store.Peer
+}
+
+func (m *fakeMaster) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	var req api.SyncRequest
+	_ = json.NewDecoder(r.Body).Decode(&req)
+	m.mu.Lock()
+	m.requests = append(m.requests, req)
+	from := m.historyFrom
+	peers := m.peers
+	m.mu.Unlock()
+	_ = json.NewEncoder(w).Encode(api.SyncResponse{ServerID: "the-master", Name: "master", HistoryFrom: from, Peers: peers})
+}
+
+func (m *fakeMaster) sent(i int) []store.PeerTrafficRow {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.requests[i].History
+}
+
+func nodeWithHistory(t *testing.T, hours int) (*Client, int64) {
+	t.Helper()
+	st, err := store.Open(filepath.Join(t.TempDir(), "node.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	if err := st.CreatePeer(&store.Peer{ID: "a", Name: "a", PublicKey: "a", AllowedIPs: "10.0.0.2/32"}); err != nil {
+		t.Fatal(err)
+	}
+	const hour = int64(3_600_000)
+	base := time.Now().UnixMilli()
+	base -= base % hour
+	for i := 0; i < hours; i++ { // one row an hour, oldest first
+		if _, err := st.DB().Exec(`INSERT INTO peer_traffic (peer_id, server_id, hour, tx, rx) VALUES ('a', ?, ?, 1, 1)`,
+			st.ServerID(), base-int64(hours-1-i)*hour); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return &Client{
+		store: st, log: slog.New(slog.NewTextHandler(io.Discard, nil)),
+		secret: "s", name: func() string { return "node" },
+	}, base - int64(hours-1)*hour
+}
+
+func (c *Client) againstMaster(t *testing.T, m *fakeMaster) {
+	t.Helper()
+	srv := httptest.NewServer(m)
+	t.Cleanup(srv.Close)
+	c.url, c.http = srv.URL, srv.Client()
+	p, err := c.store.GetPeer("a", time.Now().UnixMilli())
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.mu.Lock()
+	m.peers = []*store.Peer{p}
+	m.mu.Unlock()
+}
+
+// A node sends history only once its master has shown it wants some, and then a
+// few hours at a time from where the master has got to.
+func TestANodeSendsHistoryOnlyWhenAskedAndFromWhereTheMasterHasGot(t *testing.T) {
+	c, oldest := nodeWithHistory(t, 40)
+	m := &fakeMaster{}
+	zero := int64(0)
+	m.historyFrom = &zero
+	c.againstMaster(t, m)
+	ctx := context.Background()
+
+	if err := c.sync(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := m.sent(0); len(got) != 0 {
+		t.Errorf("the first sync sent %d rows, want none until the master has asked", len(got))
+	}
+
+	if err := c.sync(ctx); err != nil {
+		t.Fatal(err)
+	}
+	got := m.sent(1)
+	if len(got) != historyBatchHours || got[0].Hour != oldest {
+		t.Fatalf("second sync sent %d rows from %d, want %d from the oldest (%d)", len(got), got[0].Hour, historyBatchHours, oldest)
+	}
+
+	// The master has the first batch's newest hour now: the next one starts there.
+	next := got[len(got)-1].Hour
+	m.mu.Lock()
+	m.historyFrom = &next
+	m.mu.Unlock()
+	if err := c.sync(ctx); err != nil { // learns where the master is
+		t.Fatal(err)
+	}
+	if err := c.sync(ctx); err != nil {
+		t.Fatal(err)
+	}
+	got = m.sent(3)
+	if len(got) == 0 || got[0].Hour != next {
+		t.Errorf("fourth sync starts at %v, want the hour the master had (%d), repeated", got, next)
+	}
+	if len(got) > historyBatchHours {
+		t.Errorf("sent %d hours at once", len(got))
+	}
+}
+
+func TestANodeSendsNoHistoryToAMasterThatDoesNotKnowOfIt(t *testing.T) {
+	c, _ := nodeWithHistory(t, 5)
+	m := &fakeMaster{} // answers without historyFrom
+	c.againstMaster(t, m)
+	for i := 0; i < 3; i++ {
+		if err := c.sync(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		if got := m.sent(i); len(got) != 0 {
+			t.Errorf("sync %d sent %d rows to a master that never asked", i, len(got))
+		}
 	}
 }

@@ -126,6 +126,9 @@ func (s *Server) Handler() *echo.Echo {
 	api.GET("/nodes/secret", s.getSyncSecret)
 	api.POST("/nodes/secret", s.rotateSyncSecret)
 	api.GET("/status", s.getStatus)
+	api.GET("/traffic", s.getTraffic)
+	// Every server's hours are in the master's database, so a node asks it.
+	api.GET("/peers/:id/traffic", s.getPeerTraffic, s.forwardToMaster)
 	api.POST("/traffic/reset", s.resetTraffic)
 	// Each server updates itself: these are never forwarded to a master.
 	api.GET("/update", s.getUpdate)

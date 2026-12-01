@@ -21,6 +21,7 @@ import (
 	"net/http"
 	"net/http/httptrace"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"wgui/internal/api"
@@ -31,6 +32,11 @@ import (
 
 // DefaultInterval is how often a node syncs when the config does not say.
 const DefaultInterval = 15 * time.Second
+
+// historyBatchHours is how many hours of per-peer history go in one sync. A
+// node that has been away catches up this many at a time, which keeps a request
+// from growing with how long it was gone.
+const historyBatchHours = 24
 
 type Client struct {
 	store    *store.Store
@@ -52,6 +58,11 @@ type Client struct {
 	// sent — a peer switched off there, another server's count taking a peer
 	// over its quota — reaches the device now rather than at the next tick.
 	onSynced func()
+	// historyFrom is the newest hour of this node's history the master said it
+	// holds, and historyAsked whether it has said anything yet. Until it has, the
+	// node sends none: a master that does not know of history never will.
+	historyFrom  atomic.Int64
+	historyAsked atomic.Bool
 }
 
 // OnSynced registers what to call once a sync has been applied.
@@ -254,6 +265,13 @@ func (c *Client) sync(ctx context.Context) error {
 		return err
 	}
 
+	var history []store.PeerTrafficRow
+	if c.historyAsked.Load() {
+		if history, err = c.store.PeerTrafficSince(c.historyFrom.Load(), historyBatchHours); err != nil {
+			return err
+		}
+	}
+
 	body, err := json.Marshal(api.SyncRequest{
 		ServerID:    c.store.ServerID(),
 		Name:        c.name(),
@@ -265,6 +283,7 @@ func (c *Client) sync(ctx context.Context) error {
 		Recent:      recent,
 		TakenAt:     takenAt,
 		Usage:       usage,
+		History:     history,
 
 		TrafficResetApplied: resetApplied,
 	})
@@ -297,6 +316,11 @@ func (c *Client) sync(ctx context.Context) error {
 	}
 	if out.ServerID == c.store.ServerID() {
 		return errors.New("this server and its master have the same identity; one is running a copy of the other's database")
+	}
+
+	if out.HistoryFrom != nil {
+		c.historyFrom.Store(*out.HistoryFrom)
+		c.historyAsked.Store(true)
 	}
 
 	// Definitions first: the usage rows reference peers, and a reset carried by

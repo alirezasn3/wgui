@@ -7,6 +7,7 @@
 	import NetworkRules from '$lib/components/NetworkRules.svelte';
 	import StatCard from '$lib/components/StatCard.svelte';
 	import StatusTag from '$lib/components/StatusTag.svelte';
+	import TrafficChart from '$lib/components/TrafficChart.svelte';
 	import { bytes, handshake, speed } from '$lib/format';
 	import { relative } from '$lib/format';
 	import type { Node, Peer, ServerStatus } from '$lib/types';
@@ -209,6 +210,25 @@
 				</div>
 			{/each}
 		</div>
+	</section>
+
+	<section class="card mb-5 p-4">
+		<h2 class="mb-3 text-sm font-semibold">Traffic over time</h2>
+		<TrafficChart
+			id="server"
+			load={(w) => api.traffic(w)}
+			initial="day"
+			windows={[
+				{ key: 'hour', label: 'Hour' },
+				{ key: 'day', label: '24 hours' },
+				{ key: 'week', label: '7 days' },
+				{ key: 'month', label: '30 days' }
+			]}
+		/>
+		<p class="mt-2 text-[11px]" style="color: var(--text-faint)">
+			What this server carried, from the minutes it records. Resetting the traffic counters clears
+			it.
+		</p>
 	</section>
 
 	{#if status.locations?.length}

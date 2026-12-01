@@ -623,6 +623,12 @@ func (s *Store) DeletePeers(ids []string) (int64, error) {
 // totals. This is the only place peer usage is mutated, which is the seam that
 // per-server accounting would replace.
 func (s *Store) ApplyUsageDeltas(deltas []UsageDelta) error {
+	return s.applyUsageDeltasAt(deltas, now())
+}
+
+// applyUsageDeltasAt is ApplyUsageDeltas as of a given time, which is what the
+// hour a peer's traffic is filed under is taken from.
+func (s *Store) applyUsageDeltasAt(deltas []UsageDelta, at int64) error {
 	if len(deltas) == 0 {
 		return nil
 	}
@@ -663,7 +669,6 @@ func (s *Store) ApplyUsageDeltas(deltas []UsageDelta) error {
 	}
 	defer seen.Close()
 
-	at := now()
 	var sent, received int64
 	for _, d := range deltas {
 		// Everything the device carried counts towards the server's traffic,
@@ -679,8 +684,17 @@ func (s *Store) ApplyUsageDeltas(deltas []UsageDelta) error {
 		if _, err := seen.Exec(d.LastHandshakeAt, d.LastEndpoint, d.LastEndpoint, d.PeerID); err != nil {
 			return err
 		}
+		if d.TX != 0 || d.RX != 0 {
+			if err := recordPeerTraffic(tx, s.serverID, d.PeerID, at, d.TX, d.RX); err != nil {
+				return err
+			}
+		}
 	}
 	if err := recordTraffic(tx, at, sent, received); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`DELETE FROM peer_traffic WHERE hour < ?`,
+		at-keepPeerTrafficFor.Milliseconds()); err != nil {
 		return err
 	}
 	return tx.Commit()

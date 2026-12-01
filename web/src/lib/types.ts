@@ -278,6 +278,18 @@ export interface StatusCounts {
 	onlineAnywhere: number;
 }
 
+/**
+ * What was carried over a window, in equal buckets: tx[i] and rx[i] cover the
+ * step starting at start + i * step (milliseconds). Every bucket is present.
+ * tx is what went to the peers, rx what came from them.
+ */
+export interface TrafficSeries {
+	start: number;
+	step: number;
+	tx: number[];
+	rx: number[];
+}
+
 /** How many peers chose a location, and how many of them are connected. */
 export interface LocationCount {
 	key: string;

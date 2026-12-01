@@ -19,6 +19,9 @@ able to reach the panel at all already proves you hold a valid key.
 - **Bulk editing** — select any number of peers and set expiry, set allowance,
   enable, disable, reset usage, move between groups, change role, or delete.
   Each action is all-or-nothing.
+- **Traffic graphs** — what this server carries over the last hour to month on the
+  dashboard, and what each peer carried through every server over a month, on its
+  own page.
 - **Live traffic** — current up/down rate per peer, read from the interface each
   second and never written to the database. The panel refreshes once a second;
   responses are compressed, so a page of fifty peers costs about 7 KB.
@@ -604,6 +607,34 @@ affected. The traffic panel resets this server, each row of the *Servers* table
 resets that server, and a master's **Reset all traffic** resets every server. A
 master cannot reach its nodes, so a node resets when it next syncs, and until it
 confirms, the master shows zero for it rather than the figures from before.
+
+### Traffic graphs
+
+The dashboard has a **Traffic over time** graph of what this server carried, over
+the last hour (by the minute), 24 hours (15 minutes), 7 days (hourly) and 30 days
+(six hours). It is drawn from the same minute buckets as the figures above it, so
+it is this server's own, and **Reset** clears it with them.
+
+A peer's own page has a **Traffic** graph too, over 24 hours, 7 days or 30 days,
+of what the peer carried **through every server**. Each server files what each
+peer carried under the hour it crossed the interface in, and keeps a month and a
+day of them. Those hours are not derived from the peer's usage either: resetting
+what a peer or group has used is about its allowance, and what was carried did
+happen, so the graph keeps it. Deleting the peer deletes its history.
+
+**On a fleet**, a node reports its own hours to the master as it syncs, a day's
+worth at a time starting from the newest hour the master already has, so a node
+that was away catches up over a few syncs instead of in one large one. Each hour
+is the node's whole figure for it, so a report that is repeated, late or out of
+order changes nothing. A node never sends history to a master that has not asked
+for it, which is what an older master looks like. Every panel shows the whole
+fleet's graph: a node asks its master for it, as it does for anything else only
+the master holds, so a node whose master is unreachable shows an error there
+instead of a partial graph. Anyone who may see a peer may see its graph, so a
+customer sees their own and a reseller their customers'.
+
+History starts when a server is updated to the version that records it; there is
+nothing to fill it from before that, so the month fills in over its first month.
 
 ### Automation
 

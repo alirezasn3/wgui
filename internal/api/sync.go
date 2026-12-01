@@ -41,6 +41,10 @@ type SyncRequest struct {
 	TrafficResetApplied int64               `json:"trafficResetApplied"`
 	TakenAt             int64               `json:"takenAt"`
 	Usage               []store.ServerUsage `json:"usage"`
+	// History is the next few hours of what each peer carried through the node,
+	// starting at the hour the master said it had got to. Each is the node's
+	// whole figure for that hour, so repeating one costs nothing.
+	History []store.PeerTrafficRow `json:"history,omitempty"`
 }
 
 // SyncResponse is the master's reply: the peers to serve, and what every other
@@ -68,6 +72,10 @@ type SyncResponse struct {
 	// with every sync until the node reports it done, and the node acts on each
 	// distinct request once.
 	TrafficResetAt int64 `json:"trafficResetAt,omitempty"`
+	// HistoryFrom is the newest hour of this node's history the master holds,
+	// 0 if none. A node sends history only once it has seen the field, so one
+	// talking to a master that does not know of it sends nothing.
+	HistoryFrom *int64 `json:"historyFrom,omitempty"`
 }
 
 // sync answers a node. It is the one endpoint that is not authenticated by the
@@ -96,6 +104,13 @@ func (s *Server) sync(c echo.Context) error {
 	}
 
 	if err := s.store.ReplaceServerUsage(req.ServerID, req.TakenAt, req.Usage); err != nil {
+		return err
+	}
+	if err := s.store.MergePeerTraffic(req.ServerID, req.History); err != nil {
+		return err
+	}
+	historyFrom, err := s.store.PeerTrafficWatermark(req.ServerID)
+	if err != nil {
 		return err
 	}
 	// A node that has not yet carried out a reset asked of it is still
@@ -155,6 +170,7 @@ func (s *Server) sync(c echo.Context) error {
 		Usage:       usage,
 
 		TrafficResetAt: trafficReset,
+		HistoryFrom:    &historyFrom,
 	})
 }
 

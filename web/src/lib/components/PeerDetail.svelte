@@ -16,6 +16,7 @@
 	import Icon from './Icon.svelte';
 	import Modal from './Modal.svelte';
 	import PeerLocation from './PeerLocation.svelte';
+	import TrafficChart from './TrafficChart.svelte';
 	import QrCode from './QrCode.svelte';
 	import StatusTag from './StatusTag.svelte';
 	import TelegramLink from './TelegramLink.svelte';
@@ -293,6 +294,23 @@
 						</dd>
 					</div>
 				</dl>
+
+				<div>
+					<div class="label mb-1.5">Traffic</div>
+					<TrafficChart
+						id={peer.id}
+						load={(w) => api.peerTraffic(peer!.id, w)}
+						initial="day"
+						windows={[
+							{ key: 'day', label: '24 hours' },
+							{ key: 'week', label: '7 days' },
+							{ key: 'month', label: '30 days' }
+						]}
+					/>
+					<p class="mt-1.5 text-[11px]" style="color: var(--text-faint)">
+						Through every server, by the hour. Resetting what the peer has used does not clear it.
+					</p>
+				</div>
 
 				{#if elsewhere.length > 0}
 					<div>

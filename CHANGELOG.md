@@ -4,6 +4,42 @@ Each version's section becomes its release notes on GitHub, and is what a
 running panel shows an admin before installing the update. Newest first;
 `make release` refuses a tag that has no section here.
 
+## v2.8.0
+
+### Added
+
+- **Traffic over time on the dashboard.** A graph of what this server carried, over
+  the last hour, 24 hours, 7 days or 30 days, with download and upload stacked. It is
+  drawn from the minute buckets the dashboard's figures already use, so it is this
+  server's own and Reset clears it. Pointing at a bar shows its time and amounts.
+- **A traffic graph for each peer.** On a peer's page (so a customer sees their
+  own), what it carried through **every server** over 24 hours, 7 days or 30 days,
+  by the hour. It is recorded as the traffic happens, not worked out from usage, so
+  resetting a peer's or group's usage leaves it alone; deleting the peer removes it.
+  A month and a day is kept.
+- **Across a fleet, the graph is the whole fleet's.** Nodes report their hours to
+  the master as they sync, a day at a time from where the master has got to, so a
+  node that was away catches up gradually. A node's panel asks the master for a
+  peer's graph, so it shows an error rather than a partial graph while the master is
+  unreachable. Anyone who may see a peer may see its graph.
+
+### Notes
+
+- History starts at this update. Nothing earlier was recorded, so a peer's month fills
+  in over the following month. The database gains a table for it (about 750,000
+  rows for a month of a thousand active peers) and is migrated on start.
+- A master and its nodes can be updated in either order. A node updated first sends
+  nothing until its master has been updated; a master updated first shows only its
+  own hours for a node that has not been.
+- Each sync of a node sends the current hour for its active peers again, so a node
+  with many active peers sends somewhat more per sync than before.
+
+### Upgrading
+
+Nothing to do beyond updating. The in-panel updater backs up the database first as
+usual; an older binary will not open the migrated database, so go back by restoring
+that backup.
+
 ## v2.7.0
 
 ### Added
