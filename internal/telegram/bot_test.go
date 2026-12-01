@@ -308,6 +308,13 @@ func (f *fixture) run() {
 	done := make(chan struct{})
 	go func() { f.bot.Run(ctx); close(done) }()
 	f.t.Cleanup(func() { cancel(); <-done })
+	// Run is a goroutine; a test that starts a broadcast straight away would
+	// otherwise be told, rightly, that the bot is not running yet.
+	eventually(f.t, "the bot to start", func() bool {
+		f.bot.mu.Lock()
+		defer f.bot.mu.Unlock()
+		return f.bot.runCtx != nil
+	})
 }
 
 func eventually(t *testing.T, what string, cond func() bool) {
@@ -1423,9 +1430,7 @@ func TestABroadcastGivesUpWhenTelegramIsUnreachable(t *testing.T) {
 		f.connect(id, int64(i+1))
 	}
 	f.run()
-	dead := httptest.NewServer(http.NotFoundHandler())
-	dead.Close()
-	f.bot.opt.API = dead.URL
+	f.tg.Close() // Telegram becomes unreachable
 
 	if _, err := f.bot.StartBroadcast("hello"); err != nil {
 		t.Fatal(err)
@@ -1511,10 +1516,12 @@ func (f *fakeTelegram) edits() []editedMessage {
 // ----- /location
 
 func (f *fixture) locations() {
-	f.settings.Telegram.WarnDays, f.settings.Telegram.WarnUsageBytes = 0, 0
-	f.settings.Locations = config.LocationSettings{DefaultLabel: "Germany", Items: []config.Location{
-		{Key: "usa1", Label: "USA", List: "usa"}, {Key: "uk01", Label: "UK", List: "uk"},
-	}}
+	f.change(func(s *config.Settings) {
+		s.Telegram.WarnDays, s.Telegram.WarnUsageBytes = 0, 0
+		s.Locations = config.LocationSettings{DefaultLabel: "Germany", Items: []config.Location{
+			{Key: "usa1", Label: "USA", List: "usa"}, {Key: "uk01", Label: "UK", List: "uk"},
+		}}
+	})
 }
 
 func (f *fixture) locationOf(peer string) string {
