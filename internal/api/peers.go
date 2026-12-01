@@ -68,6 +68,8 @@ func (s *Server) listPeers(c echo.Context) error {
 		// What a sort by location goes by is what the locations are called
 		// now, which only settings know.
 		LocationOrder: s.Settings().Locations.SortOrder(),
+		Location:      c.QueryParam("location"),
+		LocationKeys:  s.Settings().Locations.Keys(),
 		Desc:          c.QueryParam("order") == "desc",
 		Page:          queryInt(c, "page", 1),
 		PageSize:      queryInt(c, "pageSize", 50),

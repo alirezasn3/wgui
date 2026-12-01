@@ -209,10 +209,16 @@ type PeerFilter struct {
 	// whose location is not in it — one that never chose, or chose one that has
 	// been removed — is in the default.
 	LocationOrder []string
-	Desc          bool
-	Page          int // 1-based
-	PageSize      int // <= 0 returns every match, used when sorting on live speed
-	Now           int64
+	// Location narrows the list to one place: a location's key, or DefaultChoice
+	// for the default one. LocationKeys is every place that exists, which is
+	// what makes someone "in the default": a peer that never chose, chose the
+	// default, or chose a place that has been removed is in none of them.
+	Location     string
+	LocationKeys []string
+	Desc         bool
+	Page         int // 1-based
+	PageSize     int // <= 0 returns every match, used when sorting on live speed
+	Now          int64
 }
 
 // peerSortColumns maps a sort key to the ORDER BY expressions it expands to.
@@ -322,6 +328,20 @@ func (s *Store) ListPeers(f PeerFilter) ([]*Peer, int, error) {
 	default:
 		conds = append(conds, `owner_id = ?`)
 		args = append(args, f.OwnerID)
+	}
+
+	switch f.Location {
+	case "":
+	case DefaultChoice:
+		if len(f.LocationKeys) > 0 {
+			conds = append(conds, `location NOT IN (`+placeholders(len(f.LocationKeys))+`)`)
+			for _, k := range f.LocationKeys {
+				args = append(args, k)
+			}
+		}
+	default:
+		conds = append(conds, `location = ?`)
+		args = append(args, f.Location)
 	}
 
 	where := ""

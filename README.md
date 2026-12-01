@@ -801,8 +801,10 @@ A tap only ever applies to a subscription connected to the chat it was made in.
 **Seeing who is where.** Once there is a location to choose, the Peers table gets a
 *Location* column, which you can sort on. It sorts by what the locations are called,
 the default's name among them and ignoring case, with peers in the same place by
-name; renaming a place moves it in the order without anyone choosing again. The
-dashboard gets a *Connected by location* section: for each place, how many of its
+name; renaming a place moves it in the order without anyone choosing again. A
+*Location* picker in the filter bar narrows the list to one place, or to the
+default, which is everyone not in one of the places that exist; the choice is kept
+in the URL like the other filters. The dashboard gets a *Connected by location* section: for each place, how many of its
 peers are connected right now, anywhere in the fleet, out of how many chose it, with
 a bar for its share of everyone connected. The default comes first and the others in
 the order you put them in. These count what peers *chose in wgui*, so someone you

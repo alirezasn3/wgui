@@ -84,6 +84,8 @@ export interface PeerQuery {
 	group?: number;
 	role?: string;
 	owner?: string;
+	/** A location's key, or "default" for the default one. */
+	location?: string;
 	sort?: string;
 	order?: 'asc' | 'desc';
 	page?: number;

@@ -4,6 +4,22 @@ Each version's section becomes its release notes on GitHub, and is what a
 running panel shows an admin before installing the update. Newest first;
 `make release` refuses a tag that has no section here.
 
+## v2.7.0
+
+### Added
+
+- **Filter peers by location.** With locations set up, a *Location* picker in the
+  Peers filter bar narrows the list to one place, or to the default. The default is
+  everyone not in one of the places that exist: peers that never chose, chose the
+  default, or chose a place that has since been removed. It combines with the other
+  filters, sorting and paging, and is kept in the URL
+  (`/peers?location=<key>` or `?location=default`) like they are. It is not shown
+  until there is a location to choose.
+
+### Upgrading
+
+Nothing to do: the database is unchanged.
+
 ## v2.6.0
 
 ### Added

@@ -174,3 +174,12 @@ func (l LocationSettings) SortOrder() []string {
 	}
 	return keys
 }
+
+// Keys are the keys of the locations that exist, not counting the default.
+func (l LocationSettings) Keys() []string {
+	keys := make([]string, len(l.Items))
+	for i, it := range l.Items {
+		keys[i] = it.Key
+	}
+	return keys
+}

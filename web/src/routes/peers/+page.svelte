@@ -27,6 +27,7 @@
 	let roleFilter = $state(page.url.searchParams.get('role') ?? '');
 	let ownerFilter = $state(page.url.searchParams.get('owner') ?? '');
 	let ownerFilterName = $state('');
+	let locationFilter = $state(page.url.searchParams.get('location') ?? '');
 	let sort = $state(page.url.searchParams.get('sort') ?? 'name');
 	let order = $state<'asc' | 'desc'>(
 		page.url.searchParams.get('order') === 'desc' ? 'desc' : 'asc'
@@ -91,6 +92,7 @@
 			group: groupFilter || undefined,
 			role: roleFilter || undefined,
 			owner: ownerFilter || undefined,
+			location: locationFilter || undefined,
 			sort,
 			order,
 			page: currentPage,
@@ -105,6 +107,7 @@
 		if (groupFilter) params.set('group', String(groupFilter));
 		if (roleFilter) params.set('role', roleFilter);
 		if (ownerFilter) params.set('owner', ownerFilter);
+		if (locationFilter) params.set('location', locationFilter);
 		if (sort !== 'name') params.set('sort', sort);
 		if (order !== 'asc') params.set('order', order);
 		const qs = params.toString();
@@ -205,6 +208,7 @@
 		roleFilter = '';
 		ownerFilter = '';
 		ownerFilterName = '';
+		locationFilter = '';
 		applyFilters();
 	}
 
@@ -216,7 +220,9 @@
 		applyFilters();
 	}
 
-	let hasFilters = $derived(!!search || !!status || !!groupFilter || !!roleFilter || !!ownerFilter);
+	let hasFilters = $derived(
+		!!search || !!status || !!groupFilter || !!roleFilter || !!ownerFilter || !!locationFilter
+	);
 
 	// -- selection
 	let allSelected = $derived(peers.length > 0 && peers.every((p) => selection.has(p.id)));
@@ -410,6 +416,21 @@
 				{#if ownerFilter && ownerFilter !== 'none' && !owners.some((o) => o.id === ownerFilter)}
 					<option value={ownerFilter}>{ownerFilterName || 'Selected owner'}</option>
 				{/if}
+			</select>
+		{/if}
+
+		{#if showLocation}
+			<select
+				class="field w-auto max-w-[14rem]"
+				bind:value={locationFilter}
+				onchange={applyFilters}
+				aria-label="Location"
+			>
+				<option value="">Any location</option>
+				<option value="default">{locations.view?.defaultLabel}</option>
+				{#each locations.view?.locations ?? [] as l (l.key)}
+					<option value={l.key}>{l.label}</option>
+				{/each}
 			</select>
 		{/if}
 

@@ -417,3 +417,43 @@ func TestSortingByLocationWithNoLocationsStillListsThePeers(t *testing.T) {
 		t.Errorf("peers = %q, want %q", got, want)
 	}
 }
+
+func TestPeersCanBeFilteredByLocation(t *testing.T) {
+	f, _ := locationFixture(t)
+	f.peer("admin", "admin", "10.0.0.2/32", config.RoleAdmin, nil)
+	f.peer("amy", "amy", "10.0.0.3/32", config.RoleUser, nil)
+	f.peer("ben", "ben", "10.0.0.4/32", config.RoleUser, nil)
+	f.peer("cat", "cat", "10.0.0.5/32", config.RoleUser, nil)
+	f.peer("dan", "dan", "10.0.0.6/32", config.RoleUser, nil)
+	f.chose("amy", "usa1")
+	f.chose("ben", "uk01")
+	f.chose("cat", "usa1")
+	f.chose("dan", "removed")
+
+	for target, want := range map[string]string{
+		"/api/peers?location=usa1":                         "amy cat",
+		"/api/peers?location=uk01":                         "ben",
+		"/api/peers?location=default":                      "admin dan",
+		"/api/peers?location=nowhere":                      "",
+		"/api/peers?location=usa1&search=cat":              "cat",
+		"/api/peers?location=default&sort=name&order=desc": "dan admin",
+	} {
+		if got := f.peerNames(target); got != want {
+			t.Errorf("%s = %q, want %q", target, got, want)
+		}
+	}
+
+	// The default is whoever is not in a place that exists, so taking a place
+	// away moves its peers there.
+	s := f.srv.Settings()
+	s.Locations.Items = s.Locations.Items[1:] // the USA is removed
+	if err := f.store.SaveSettings(s); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.srv.ReloadSettings(); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := f.peerNames("/api/peers?location=default"), "admin amy cat dan"; got != want {
+		t.Errorf("after removing the USA, default = %q, want %q", got, want)
+	}
+}

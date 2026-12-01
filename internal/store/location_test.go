@@ -296,3 +296,59 @@ func TestCountingPeersByLocation(t *testing.T) {
 		t.Errorf("a customer's counts = %+v, want only its own peer", scoped)
 	}
 }
+
+// "default" is not a key anyone stores as such: it is everyone who is not in one
+// of the places that exist, whether they chose it, never chose, or chose a place
+// that has since been removed.
+func TestFilteringPeersByLocation(t *testing.T) {
+	s := newTestStore(t)
+	now := time.Now().UnixMilli()
+	for _, p := range []struct{ id, name, loc string }{
+		{"a", "alice", "usa1"}, {"b", "bob", ""}, {"c", "carol", "uk01"},
+		{"d", "dave", "usa1"}, {"e", "erin", "gone"}, {"f", "frank", "default"},
+	} {
+		mustPeer(t, s, &Peer{ID: p.id, Name: p.name, AllowedIPs: "10.0.0." + p.id + "/32"})
+		if p.loc != "" {
+			if err := s.SetPeerLocation(p.id, p.loc); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	names := func(f PeerFilter) string {
+		t.Helper()
+		f.Scope, f.Now = adminScope(), now
+		list, total, err := s.ListPeers(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out []string
+		for _, p := range list {
+			out = append(out, p.Name)
+		}
+		if f.PageSize == 0 && total != len(out) {
+			t.Errorf("total = %d for %d peers", total, len(out))
+		}
+		return strings.Join(out, " ")
+	}
+	exist := []string{"usa1", "uk01"}
+
+	for name, tc := range map[string]struct {
+		filter PeerFilter
+		want   string
+	}{
+		"a place":              {PeerFilter{Location: "usa1", LocationKeys: exist}, "alice dave"},
+		"another":              {PeerFilter{Location: "uk01", LocationKeys: exist}, "carol"},
+		"the default":          {PeerFilter{Location: DefaultChoice, LocationKeys: exist}, "bob erin frank"},
+		"a place that is gone": {PeerFilter{Location: "nowhere", LocationKeys: exist}, ""},
+		"no filter":            {PeerFilter{LocationKeys: exist}, "alice bob carol dave erin frank"},
+		// Without any places everyone is in the default.
+		"default, no places": {PeerFilter{Location: DefaultChoice}, "alice bob carol dave erin frank"},
+		// It combines with the other filters, and with sorting and paging.
+		"with a search":     {PeerFilter{Location: "usa1", LocationKeys: exist, Search: "dav"}, "dave"},
+		"sorted and sliced": {PeerFilter{Location: DefaultChoice, LocationKeys: exist, Sort: "location", LocationOrder: []string{"uk01", DefaultChoice, "usa1"}, Desc: true, PageSize: 2, Page: 2}, "frank"},
+	} {
+		if got := names(tc.filter); got != tc.want {
+			t.Errorf("%s: %q, want %q", name, got, tc.want)
+		}
+	}
+}
