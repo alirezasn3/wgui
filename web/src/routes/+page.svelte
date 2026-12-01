@@ -233,19 +233,19 @@
 
 	{#if status.locations?.length}
 		{@const where = status.locations}
-		{@const connected = where.reduce((n, l) => n + l.online, 0)}
+		{@const everyone = where.reduce((n, l) => n + l.peers, 0)}
 		<section class="card mb-5 overflow-hidden">
 			<header
 				class="flex items-center justify-between border-b px-4 py-2.5"
 				style="border-color: var(--border)"
 			>
-				<h2 class="text-sm font-semibold">Connected by location</h2>
+				<h2 class="text-sm font-semibold">Peers by location</h2>
 				<a
 					href="/peers?sort=location"
 					class="text-xs hover:underline"
 					style="color: var(--primary)"
 				>
-					Peers by location
+					View peers
 				</a>
 			</header>
 			<div class="divide-y" style="border-color: var(--border)">
@@ -259,19 +259,19 @@
 							class="order-last col-span-2 h-1.5 overflow-hidden rounded-full sm:order-none sm:col-span-1"
 							style="background: var(--surface-3)"
 							role="img"
-							aria-label="{l.online} of the {connected} connected"
+							aria-label="{l.peers} of the {everyone} peers"
 						>
 							<div
 								class="h-full rounded-full transition-[width]"
-								style="width: {connected
-									? (l.online / connected) * 100
-									: 0}%; background: var(--success)"
+								style="width: {everyone
+									? (l.peers / everyone) * 100
+									: 0}%; background: var(--primary)"
 							></div>
 						</div>
 						<span class="text-right text-sm tabular-nums">
-							<span class="font-semibold">{l.online}</span>
+							<span class="font-semibold">{l.peers}</span>
 							<span class="text-xs" style="color: var(--text-muted)">
-								connected of {l.peers}
+								peer{l.peers === 1 ? '' : 's'}
 							</span>
 						</span>
 					</div>
@@ -281,8 +281,8 @@
 				class="border-t px-4 py-2 text-[11px]"
 				style="border-color: var(--border); color: var(--text-faint)"
 			>
-				By what each peer chose, across the fleet. The first row is those who chose it, never chose,
-				or chose a place that has been removed.
+				By what each peer chose. The first row is those who chose it, never chose, or chose a place
+				that has been removed.
 			</p>
 		</section>
 	{/if}

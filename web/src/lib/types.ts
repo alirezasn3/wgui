@@ -290,13 +290,11 @@ export interface TrafficSeries {
 	rx: number[];
 }
 
-/** How many peers chose a location, and how many of them are connected. */
+/** How many peers chose a location. */
 export interface LocationCount {
 	key: string;
 	label: string;
 	peers: number;
-	/** Connected to any server in the fleet. */
-	online: number;
 }
 
 export interface ServerStatus {

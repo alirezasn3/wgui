@@ -847,40 +847,32 @@ func (s *Store) CountPeers(scope Scope, now int64) (StatusCounts, error) {
 	return c, err
 }
 
-// LocationCount is how many peers chose one location, and how many of them are
-// connected to a server in the fleet.
-type LocationCount struct {
-	Peers  int
-	Online int
-}
-
 // CountByLocation tallies the caller's peers by what they chose, which is the
 // raw choice: "" for a peer that never chose, DefaultChoice for one that chose
 // none, a key otherwise, including a key that has since been removed. Which of
 // those are in the default location is for the caller, who knows what is
 // configured.
-func (s *Store) CountByLocation(scope Scope, now int64) (map[string]LocationCount, error) {
-	args := []any{now, now, now - onlineWindowMS}
+func (s *Store) CountByLocation(scope Scope) (map[string]int, error) {
+	args := []any{now(), now()}
 	where := ""
 	if w, a := scope.where(); w != "" {
 		where = " WHERE " + w
 		args = append(args, a...)
 	}
 	rows, err := s.db.Query(peerCTE+`
-		SELECT location, COUNT(*), COALESCE(SUM(last_handshake_at >= ?), 0)
-		FROM v`+where+` GROUP BY location`, args...)
+		SELECT location, COUNT(*) FROM v`+where+` GROUP BY location`, args...)
 	if err != nil {
 		return nil, fmt.Errorf("count peers by location: %w", err)
 	}
 	defer rows.Close()
-	out := map[string]LocationCount{}
+	out := map[string]int{}
 	for rows.Next() {
 		var key string
-		var c LocationCount
-		if err := rows.Scan(&key, &c.Peers, &c.Online); err != nil {
+		var n int
+		if err := rows.Scan(&key, &n); err != nil {
 			return nil, err
 		}
-		out[key] = c
+		out[key] = n
 	}
 	return out, rows.Err()
 }

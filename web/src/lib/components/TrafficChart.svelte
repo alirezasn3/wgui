@@ -18,23 +18,29 @@
 
 	let chosen = $state<string | null>(null);
 	let windowKey = $derived(chosen ?? initial ?? windows[0].key);
+	// Through a $derived, which tells the effect only when the value changes. The
+	// prop itself is an expression over an object that is replaced on every poll,
+	// so reading it directly would restart the effect each time with the same id.
+	let who = $derived(id);
 	let series = $state<TrafficSeries | null>(null);
 	let failed = $state('');
 	let hover = $state<number | null>(null);
 
 	// Reloaded when the window or the thing graphed changes, and slowly after
-	// that. `load` is read without being depended on: callers pass a closure over
-	// objects that are replaced on every poll, which would restart this each time.
+	// that. `load` is *called* without being depended on: callers pass a closure
+	// over objects that are replaced on every poll, and anything it reads while it
+	// runs would otherwise restart this each time, blanking the graph and asking
+	// the server again every second.
 	$effect(() => {
 		const key = windowKey;
-		void id;
+		void who;
 		series = null;
 		failed = '';
 		hover = null;
 		let current = true;
 		const stop = poll(async () => {
 			try {
-				const s = await untrack(() => load)(key);
+				const s = await untrack(() => load(key));
 				if (current) {
 					series = s;
 					failed = '';

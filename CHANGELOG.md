@@ -4,6 +4,25 @@ Each version's section becomes its release notes on GitHub, and is what a
 running panel shows an admin before installing the update. Newest first;
 `make release` refuses a tag that has no section here.
 
+## v2.8.1
+
+### Changed
+
+- **The dashboard's location table counts peers, not who is connected.** *Connected
+  by location* is now *Peers by location*: how many peers chose each place, with a bar
+  for its share of all of them. It no longer says how many of them are online.
+
+### Fixed
+
+- **The graph in a peer's page no longer jumps.** It was asking the server for the
+  graph again every second, with the page's own refresh, and blanking for a moment
+  each time. It now loads when it is opened or its window is changed, and refreshes
+  every 30 seconds.
+
+### Upgrading
+
+Nothing to do: the database is unchanged.
+
 ## v2.8.0
 
 ### Added

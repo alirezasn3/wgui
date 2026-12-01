@@ -352,7 +352,9 @@ func TestPeersSortByLocationByName(t *testing.T) {
 	}
 }
 
-func TestTheDashboardCountsWhoIsConnectedToEachLocation(t *testing.T) {
+// The dashboard says how many peers chose each place, not how many are connected:
+// being connected comes and goes, and what was chosen is what the router is told.
+func TestTheDashboardCountsThePeersInEachLocation(t *testing.T) {
 	f, _ := locationFixture(t)
 	f.peer("admin", "admin", "10.0.0.2/32", config.RoleAdmin, nil)
 	for i, name := range []string{"a", "b", "c", "d", "e"} {
@@ -363,35 +365,36 @@ func TestTheDashboardCountsWhoIsConnectedToEachLocation(t *testing.T) {
 	f.chose("c", "uk01")
 	f.chose("d", "removed") // in the default, as far as anyone can tell
 	// e never chose: also the default.
+	// Who is connected makes no difference to the count.
 	now := time.Now().UnixMilli()
 	if err := f.store.ApplyUsageDeltas([]store.UsageDelta{
 		{PeerID: "a", TX: 1, LastHandshakeAt: now - 1_000},
-		{PeerID: "b", TX: 1, LastHandshakeAt: now - 3_600_000}, // not any more
 		{PeerID: "d", TX: 1, LastHandshakeAt: now - 1_000},
-		{PeerID: "e", TX: 1, LastHandshakeAt: now - 1_000},
-		{PeerID: "admin", TX: 1, LastHandshakeAt: now - 1_000},
 	}); err != nil {
 		t.Fatal(err)
 	}
 
-	type row struct {
-		Key, Label    string
-		Peers, Online int
-	}
-	var status struct{ Locations []row }
+	var status struct{ Locations []map[string]any }
 	f.decode(f.as("10.0.0.2", http.MethodGet, "/api/status", ""), &status)
 	// The default first, then the others as the operator ordered them.
-	want := []row{
-		{"default", "Germany", 3, 3}, // the admin, d (removed location) and e (never chose)
-		{"usa1", "USA", 2, 1},
-		{"uk01", "UK", 1, 0},
+	want := []struct {
+		key, label string
+		peers      float64
+	}{
+		{"default", "Germany", 3}, // the admin, d (removed location) and e (never chose)
+		{"usa1", "USA", 2},
+		{"uk01", "UK", 1},
 	}
 	if len(status.Locations) != len(want) {
-		t.Fatalf("locations = %+v, want %+v", status.Locations, want)
+		t.Fatalf("locations = %+v, want %d rows", status.Locations, len(want))
 	}
 	for i, w := range want {
-		if status.Locations[i] != w {
-			t.Errorf("row %d = %+v, want %+v", i, status.Locations[i], w)
+		row := status.Locations[i]
+		if row["key"] != w.key || row["label"] != w.label || row["peers"] != w.peers {
+			t.Errorf("row %d = %+v, want %+v", i, row, w)
+		}
+		if _, there := row["online"]; there {
+			t.Errorf("row %d says who is online: %+v", i, row)
 		}
 	}
 }

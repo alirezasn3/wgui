@@ -244,7 +244,6 @@ func TestSortingByLocationIsAcceptedByTheAPI(t *testing.T) {
 
 func TestCountingPeersByLocation(t *testing.T) {
 	s := newTestStore(t)
-	now := time.Now().UnixMilli()
 	for _, p := range []struct{ id, loc string }{
 		{"a", "usa1"}, {"b", "usa1"}, {"c", "usa1"}, {"d", ""}, {"e", "uk01"}, {"f", "default"},
 	} {
@@ -255,44 +254,27 @@ func TestCountingPeersByLocation(t *testing.T) {
 			}
 		}
 	}
-	// a, d and f are connected to this server and b to another; c and e are not.
-	if err := s.ApplyUsageDeltas([]UsageDelta{
-		{PeerID: "a", TX: 1, LastHandshakeAt: now - 1_000},
-		{PeerID: "d", TX: 1, LastHandshakeAt: now - 1_000},
-		{PeerID: "f", TX: 1, LastHandshakeAt: now - 1_000},
-		{PeerID: "c", TX: 1, LastHandshakeAt: now - 20*60_000},
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.ReplaceServerUsage("far", now, []ServerUsage{{PeerID: "b", TX: 1, LastHandshakeAt: now - 1_000}}); err != nil {
-		t.Fatal(err)
-	}
 
-	got, err := s.CountByLocation(adminScope(), now)
+	got, err := s.CountByLocation(adminScope())
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := map[string]LocationCount{
-		"usa1":    {Peers: 3, Online: 2}, // connected anywhere in the fleet counts
-		"":        {Peers: 1, Online: 1},
-		"uk01":    {Peers: 1},
-		"default": {Peers: 1, Online: 1},
-	}
+	want := map[string]int{"usa1": 3, "": 1, "uk01": 1, "default": 1}
 	if len(got) != len(want) {
 		t.Fatalf("counts = %+v, want %+v", got, want)
 	}
 	for k, w := range want {
 		if got[k] != w {
-			t.Errorf("%q = %+v, want %+v", k, got[k], w)
+			t.Errorf("%q = %d, want %d", k, got[k], w)
 		}
 	}
 
 	// Within the caller's scope, as every other count is.
-	scoped, err := s.CountByLocation(Scope{PeerID: "a", Role: "user"}, now)
+	scoped, err := s.CountByLocation(Scope{PeerID: "a", Role: "user"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if n := scoped["usa1"].Peers; n != 1 || len(scoped) != 1 {
+	if scoped["usa1"] != 1 || len(scoped) != 1 {
 		t.Errorf("a customer's counts = %+v, want only its own peer", scoped)
 	}
 }

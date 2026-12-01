@@ -835,12 +835,12 @@ the default's name among them and ignoring case, with peers in the same place by
 name; renaming a place moves it in the order without anyone choosing again. A
 *Location* picker in the filter bar narrows the list to one place, or to the
 default, which is everyone not in one of the places that exist; the choice is kept
-in the URL like the other filters. The dashboard gets a *Connected by location* section: for each place, how many of its
-peers are connected right now, anywhere in the fleet, out of how many chose it, with
-a bar for its share of everyone connected. The default comes first and the others in
-the order you put them in. These count what peers *chose in wgui*, so someone you
-placed in a list by hand and who has never chosen counts under the default. Neither
-shows until at least one location is set up.
+in the URL like the other filters. The dashboard gets a *Peers by location* section:
+how many peers chose each place, with a bar for its share of all of them. The default
+comes first and the others in the order you put them in. It counts what peers *chose
+in wgui*, so someone you placed in a list by hand and who has never chosen counts
+under the default, and it says how many chose a place, not how many are connected to
+it. Neither shows until at least one location is set up.
 
 **What wgui will and will not touch.** This matters, because a router's lists may
 hold things you put there. wgui only ever deals with entries for a **single client
