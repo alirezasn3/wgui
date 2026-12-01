@@ -15,6 +15,8 @@ type TelegramBot interface {
 	Status() telegram.Status
 	SetToken(ctx context.Context, token string) (telegram.Status, error)
 	NewLink(peerID string) (link string, expiresAt int64, err error)
+	StartBroadcast(text string) (telegram.BroadcastStatus, error)
+	BroadcastStatus() telegram.BroadcastStatus
 }
 
 // SetTelegram gives the API the bot. Only the master has one.
@@ -139,4 +141,51 @@ func (s *Server) unlinkPeerTelegram(c echo.Context) error {
 	}
 	s.log.Info("telegram disconnected", "peer", peer.Name, "by", cl.Name)
 	return c.NoContent(http.StatusNoContent)
+}
+
+type broadcastRequest struct {
+	Message string `json:"message"`
+}
+
+// postBroadcast starts a message to everyone connected to the bot. It answers at
+// once, with the broadcast's status; the panel follows it through getBroadcast.
+func (s *Server) postBroadcast(c echo.Context) error {
+	cl := caller(c)
+	if !cl.IsAdmin() {
+		return forbidden(c)
+	}
+	if s.telegram == nil {
+		return s.noBot(c)
+	}
+	var req broadcastRequest
+	if err := c.Bind(&req); err != nil {
+		return badRequest(c, "malformed request body")
+	}
+
+	status, err := s.telegram.StartBroadcast(req.Message)
+	switch {
+	case errors.Is(err, telegram.ErrEmptyBroadcast), errors.Is(err, telegram.ErrBroadcastTooLong):
+		return badRequest(c, "%s", err.Error())
+	case errors.Is(err, telegram.ErrBroadcastBusy), errors.Is(err, telegram.ErrNotConfigured),
+		errors.Is(err, telegram.ErrNobodyConnected):
+		return fail(c, http.StatusConflict, "%s", err.Error())
+	case errors.Is(err, telegram.ErrNotRunning):
+		return fail(c, http.StatusServiceUnavailable, "%s", err.Error())
+	case err != nil:
+		return s.internalError(c, "starting a broadcast", err)
+	}
+	// What was said is not logged: it is the operator's words to their customers.
+	s.log.Info("message to everyone started", "chats", status.Total, "by", cl.Name)
+	return c.JSON(http.StatusAccepted, status)
+}
+
+// getBroadcast reports the message to everyone under way, or the last to finish.
+func (s *Server) getBroadcast(c echo.Context) error {
+	if !caller(c).IsAdmin() {
+		return forbidden(c)
+	}
+	if s.telegram == nil {
+		return s.noBot(c)
+	}
+	return c.JSON(http.StatusOK, s.telegram.BroadcastStatus())
 }

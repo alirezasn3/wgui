@@ -16,10 +16,24 @@ import (
 // stubBot stands in for the bot: what is under test here is who may ask it for
 // things, not what Telegram does.
 type stubBot struct {
-	status   telegram.Status
-	tokenErr error
-	tokens   []string
+	status    telegram.Status
+	tokenErr  error
+	tokens    []string
+	broadcast telegram.BroadcastStatus
+	sendErr   error
+	said      []string
 }
+
+func (b *stubBot) StartBroadcast(text string) (telegram.BroadcastStatus, error) {
+	if b.sendErr != nil {
+		return telegram.BroadcastStatus{}, b.sendErr
+	}
+	b.said = append(b.said, text)
+	b.broadcast = telegram.BroadcastStatus{State: "sending", Total: 7}
+	return b.broadcast, nil
+}
+
+func (b *stubBot) BroadcastStatus() telegram.BroadcastStatus { return b.broadcast }
 
 func (b *stubBot) Status() telegram.Status { return b.status }
 
@@ -254,5 +268,83 @@ func TestANodeCarriesTelegramToItsMaster(t *testing.T) {
 	// state back down for.
 	if master.syncs != 3 {
 		t.Errorf("synced %d times, want 3: reads should not sync", master.syncs)
+	}
+}
+
+func TestOnlyAdminsMessageEveryone(t *testing.T) {
+	f, bot := telegramFixture(t)
+	f.peer("admin", "adm", "10.0.0.2/32", config.RoleAdmin, nil)
+	f.peer("reseller", "res", "10.0.0.3/32", config.RoleDistributor, nil)
+	f.peer("customer", "cus", "10.0.0.4/32", config.RoleUser, nil)
+
+	for _, ip := range []string{"10.0.0.3", "10.0.0.4"} {
+		if rec := f.as(ip, http.MethodPost, "/api/telegram/broadcast", `{"message":"hello"}`); rec.Code != http.StatusForbidden {
+			t.Errorf("%s sending: got %d, want 403", ip, rec.Code)
+		}
+		if rec := f.as(ip, http.MethodGet, "/api/telegram/broadcast", ""); rec.Code != http.StatusForbidden {
+			t.Errorf("%s reading progress: got %d, want 403", ip, rec.Code)
+		}
+	}
+	if len(bot.said) != 0 {
+		t.Fatalf("a non-admin's request reached the bot: %v", bot.said)
+	}
+
+	rec := f.as("10.0.0.2", http.MethodPost, "/api/telegram/broadcast", `{"message":"سلام"}`)
+	var st telegram.BroadcastStatus
+	f.decode(rec, &st)
+	if rec.Code != http.StatusAccepted || st.State != "sending" || st.Total != 7 || len(bot.said) != 1 || bot.said[0] != "سلام" {
+		t.Errorf("admin sending: %d %+v, said %v; want 202, sending to 7", rec.Code, st, bot.said)
+	}
+	rec = f.as("10.0.0.2", http.MethodGet, "/api/telegram/broadcast", "")
+	f.decode(rec, &st)
+	if rec.Code != http.StatusOK || st.Total != 7 {
+		t.Errorf("progress: %d %+v", rec.Code, st)
+	}
+}
+
+func TestEachWayABroadcastCanBeRefusedHasItsOwnAnswer(t *testing.T) {
+	f, bot := telegramFixture(t)
+	f.peer("admin", "adm", "10.0.0.2/32", config.RoleAdmin, nil)
+
+	for _, tc := range []struct {
+		err  error
+		want int
+	}{
+		{telegram.ErrEmptyBroadcast, http.StatusBadRequest},
+		{telegram.ErrBroadcastTooLong, http.StatusBadRequest},
+		{telegram.ErrBroadcastBusy, http.StatusConflict},
+		{telegram.ErrNotConfigured, http.StatusConflict},
+		{telegram.ErrNobodyConnected, http.StatusConflict},
+		{telegram.ErrNotRunning, http.StatusServiceUnavailable},
+		{errors.New("disk full"), http.StatusInternalServerError},
+	} {
+		bot.sendErr = tc.err
+		rec := f.as("10.0.0.2", http.MethodPost, "/api/telegram/broadcast", `{"message":"x"}`)
+		if rec.Code != tc.want {
+			t.Errorf("%v: got %d, want %d", tc.err, rec.Code, tc.want)
+		}
+		if tc.want == http.StatusInternalServerError && strings.Contains(rec.Body.String(), "disk full") {
+			t.Error("an internal failure's detail was shown to the caller")
+		}
+	}
+}
+
+// The bot is on the master, so a node carries both calls there.
+func TestANodeCarriesABroadcastToItsMaster(t *testing.T) {
+	f := newFixture(t)
+	f.peer("admin", "adm", "10.0.0.2/32", config.RoleAdmin, nil)
+	master := &fakeMaster{}
+	f.srv.SetForwarder(master)
+	f.srv.cfg.Master.URL = "https://master.example.com"
+
+	if rec := f.as("10.0.0.2", http.MethodPost, "/api/telegram/broadcast", `{"message":"x"}`); rec.Code != http.StatusOK {
+		t.Errorf("sending on a node: %d %s", rec.Code, rec.Body.String())
+	}
+	if rec := f.as("10.0.0.2", http.MethodGet, "/api/telegram/broadcast", ""); rec.Code != http.StatusOK {
+		t.Errorf("progress on a node: %d %s", rec.Code, rec.Body.String())
+	}
+	want := "POST /api/telegram/broadcast as adm|GET /api/telegram/broadcast as adm"
+	if got := strings.Join(master.requests, "|"); got != want {
+		t.Errorf("master received %q, want %q", got, want)
 	}
 }

@@ -223,8 +223,8 @@ func (s *Store) ApplyDefinitions(d Definitions) error {
 		    INSERT INTO peers (id, name, role, owner_id, group_id, public_key, private_key,
 		                       allowed_ips, client_endpoint, preferred_endpoint, allowed_usage,
 		                       expires_at, manually_disabled, last_handshake_at, last_endpoint,
-		                       note, usage_reset_at, created_at, updated_at)
-		         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, '', ?, ?, ?, ?)
+		                       note, usage_reset_at, created_at, updated_at, location)
+		         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, '', ?, ?, ?, ?, ?)
 		    ON CONFLICT (id) DO UPDATE SET
 		        name = excluded.name, role = excluded.role, owner_id = excluded.owner_id,
 		        group_id = excluded.group_id, public_key = excluded.public_key,
@@ -233,11 +233,12 @@ func (s *Store) ApplyDefinitions(d Definitions) error {
 		        preferred_endpoint = excluded.preferred_endpoint,
 		        allowed_usage = excluded.allowed_usage, expires_at = excluded.expires_at,
 		        manually_disabled = excluded.manually_disabled, note = excluded.note,
-		        usage_reset_at = excluded.usage_reset_at, updated_at = excluded.updated_at`,
+		        usage_reset_at = excluded.usage_reset_at, updated_at = excluded.updated_at,
+		        location = excluded.location`,
 			p.ID, p.Name, p.Role, nullString(p.OwnerID), nullInt(p.GroupID), p.PublicKey,
 			p.PrivateKey, p.AllowedIPs, p.ClientEndpoint, p.PreferredEndpoint, p.AllowedUsage,
 			p.ExpiresAt, p.ManuallyDisabled, p.Note, p.UsageResetAt, p.CreatedAt,
-			p.UpdatedAt); err != nil {
+			p.UpdatedAt, p.Location); err != nil {
 			return err
 		}
 	}

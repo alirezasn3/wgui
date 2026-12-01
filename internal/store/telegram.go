@@ -176,6 +176,54 @@ func (s *Store) CountTelegramLinks() (int, error) {
 	return n, err
 }
 
+// ChatPeer is a peer connected to a chat, with where its traffic leaves from.
+type ChatPeer struct {
+	ID       string
+	Name     string
+	Location string
+}
+
+// ChatPeers returns the peers connected to one chat, by name.
+func (s *Store) ChatPeers(chatID int64) ([]ChatPeer, error) {
+	rows, err := s.db.Query(`
+	    SELECT p.id, p.name, p.location FROM telegram_links l JOIN peers p ON p.id = l.peer_id
+	    WHERE l.chat_id = ? ORDER BY p.name COLLATE NOCASE`, chatID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var out []ChatPeer
+	for rows.Next() {
+		var p ChatPeer
+		if err := rows.Scan(&p.ID, &p.Name, &p.Location); err != nil {
+			return nil, err
+		}
+		out = append(out, p)
+	}
+	return out, rows.Err()
+}
+
+// TelegramChats is every chat with at least one peer connected to it, once each:
+// a customer with a phone and a laptop on one chat is one person to write to.
+func (s *Store) TelegramChats() ([]int64, error) {
+	rows, err := s.db.Query(`SELECT DISTINCT chat_id FROM telegram_links ORDER BY chat_id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var out []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		out = append(out, id)
+	}
+	return out, rows.Err()
+}
+
 // Standing is where one connected peer stands against its limits.
 type Standing struct {
 	PeerID string

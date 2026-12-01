@@ -82,12 +82,21 @@ type (
 		Type string `json:"type"`
 	}
 	message struct {
-		Chat chat   `json:"chat"`
-		Text string `json:"text"`
+		MessageID int64  `json:"message_id"`
+		Chat      chat   `json:"chat"`
+		Text      string `json:"text"`
+	}
+	// callbackQuery is someone tapping a button on a message the bot sent.
+	callbackQuery struct {
+		ID      string   `json:"id"`
+		From    user     `json:"from"`
+		Message *message `json:"message"`
+		Data    string   `json:"data"`
 	}
 	update struct {
-		UpdateID int64    `json:"update_id"`
-		Message  *message `json:"message"`
+		UpdateID      int64          `json:"update_id"`
+		Message       *message       `json:"message"`
+		CallbackQuery *callbackQuery `json:"callback_query"`
 	}
 )
 
@@ -164,7 +173,7 @@ func (c *client) getUpdates(ctx context.Context, offset int64, timeout int) ([]u
 	err := c.call(ctx, "getUpdates", map[string]any{
 		"offset":          offset,
 		"timeout":         timeout,
-		"allowed_updates": []string{"message"},
+		"allowed_updates": []string{"message", "callback_query"},
 	}, &out)
 	return out, err
 }
@@ -182,6 +191,44 @@ func (c *client) sendRichMessage(ctx context.Context, chatID int64, html string,
 			// hashtags, commands or links however much one may look like one.
 			"skip_entity_detection": true,
 		},
+	}, nil)
+}
+
+// button is one button of an inline keyboard. Data is what comes back when it is
+// tapped, at most 64 bytes.
+type button struct {
+	Text string `json:"text"`
+	Data string `json:"callback_data"`
+}
+
+func keyboard(rows [][]button) map[string]any {
+	return map[string]any{"inline_keyboard": rows}
+}
+
+// sendKeyboard sends a message with buttons under it.
+func (c *client) sendKeyboard(ctx context.Context, chatID int64, text string, rows [][]button) error {
+	return c.call(ctx, "sendMessage", map[string]any{
+		"chat_id":                  chatID,
+		"text":                     text,
+		"reply_markup":             keyboard(rows),
+		"disable_web_page_preview": true,
+	}, nil)
+}
+
+// answerCallback acknowledges a tap. Without it the button keeps showing a
+// spinner; with text, a brief notice appears over the chat.
+func (c *client) answerCallback(ctx context.Context, id, text string) error {
+	return c.call(ctx, "answerCallbackQuery", map[string]any{"callback_query_id": id, "text": text}, nil)
+}
+
+// editKeyboard changes a message the bot sent, and the buttons under it.
+func (c *client) editKeyboard(ctx context.Context, chatID, messageID int64, text string, rows [][]button) error {
+	return c.call(ctx, "editMessageText", map[string]any{
+		"chat_id":                  chatID,
+		"message_id":               messageID,
+		"text":                     text,
+		"reply_markup":             keyboard(rows),
+		"disable_web_page_preview": true,
 	}, nil)
 }
 

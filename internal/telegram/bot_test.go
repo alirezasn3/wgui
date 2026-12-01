@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -31,12 +32,33 @@ type fakeTelegram struct {
 	// way, so a test can tell "tried and was refused" from "never tried".
 	failRich  *fakeFailure
 	richCalls int
-	nextID    int64
-	username  string
+	// failOnce fails the next sendMessage to a chat and then lets it through, the
+	// way a rate limit does. revoked answers every request as an unknown token.
+	failOnce map[int64]fakeFailure
+	revoked  bool
+	// answered holds the text of each callback query the bot answered, and edited
+	// the messages it changed. notModified makes an edit that changes nothing fail
+	// the way Telegram does.
+	answered []string
+	edited   []editedMessage
+	nextMsg  int64
+	nextID   int64
+	username string
+}
+
+// editedMessage is a message the bot changed after sending it.
+type editedMessage struct {
+	Chat     int64
+	ID       int64
+	Text     string
+	Keyboard [][]button
 }
 
 type sentMessage struct {
-	Chat int64
+	// ID is the message's id in its chat, which a button press names.
+	ID       int64
+	Keyboard [][]button
+	Chat     int64
 	// Text is the message, or for a rich message its HTML.
 	Text string
 	// The rest describe a rich message.
@@ -53,7 +75,7 @@ type fakeFailure struct {
 
 func newFakeTelegram(t *testing.T) *fakeTelegram {
 	t.Helper()
-	f := &fakeTelegram{failChat: map[int64]fakeFailure{}, nextID: 1, username: "wgui_test_bot"}
+	f := &fakeTelegram{failChat: map[int64]fakeFailure{}, failOnce: map[int64]fakeFailure{}, nextID: 1, username: "wgui_test_bot"}
 	f.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		reply := func(v any) { json.NewEncoder(w).Encode(v) }
 		fail := func(code int, desc string) {
@@ -84,9 +106,20 @@ func newFakeTelegram(t *testing.T) *fakeTelegram {
 		case "sendMessage":
 			chat := int64(params["chat_id"].(float64))
 			f.mu.Lock()
+			if f.revoked {
+				f.mu.Unlock()
+				fail(401, "Unauthorized")
+				return
+			}
 			failure, failing := f.failChat[chat]
+			if once, ok := f.failOnce[chat]; ok {
+				failure, failing = once, true
+				delete(f.failOnce, chat)
+			}
 			if !failing {
-				f.sent = append(f.sent, sentMessage{Chat: chat, Text: params["text"].(string)})
+				f.nextMsg++
+				f.sent = append(f.sent, sentMessage{ID: f.nextMsg, Chat: chat, Text: params["text"].(string),
+					Keyboard: keyboardOf(params["reply_markup"])})
 			}
 			f.mu.Unlock()
 			if failing {
@@ -95,6 +128,33 @@ func newFakeTelegram(t *testing.T) *fakeTelegram {
 					body["parameters"] = map[string]any{"retry_after": failure.retryAfter}
 				}
 				reply(body)
+				return
+			}
+			reply(map[string]any{"ok": true, "result": map[string]any{}})
+		case "answerCallbackQuery":
+			f.mu.Lock()
+			text, _ := params["text"].(string)
+			f.answered = append(f.answered, text)
+			f.mu.Unlock()
+			reply(map[string]any{"ok": true, "result": true})
+		case "editMessageText":
+			chat := int64(params["chat_id"].(float64))
+			id := int64(params["message_id"].(float64))
+			e := editedMessage{Chat: chat, ID: id, Text: params["text"].(string), Keyboard: keyboardOf(params["reply_markup"])}
+			f.mu.Lock()
+			same := false
+			for i := len(f.edited) - 1; i >= 0; i-- {
+				if f.edited[i].Chat == chat && f.edited[i].ID == id {
+					same = f.edited[i].Text == e.Text && fmt.Sprint(f.edited[i].Keyboard) == fmt.Sprint(e.Keyboard)
+					break
+				}
+			}
+			if !same {
+				f.edited = append(f.edited, e)
+			}
+			f.mu.Unlock()
+			if same {
+				fail(400, "Bad Request: message is not modified")
 				return
 			}
 			reply(map[string]any{"ok": true, "result": map[string]any{}})
@@ -162,11 +222,20 @@ func (f *fakeTelegram) forget() {
 }
 
 type fixture struct {
-	t        *testing.T
-	st       *store.Store
-	tg       *fakeTelegram
-	bot      *Bot
-	settings config.Settings
+	t           *testing.T
+	st          *store.Store
+	tg          *fakeTelegram
+	bot         *Bot
+	settings    config.Settings
+	settingsMu  sync.Mutex // the bot reads settings while a test may be changing them
+	routerKicks atomic.Int32
+}
+
+// change edits the settings while the bot is running.
+func (f *fixture) change(edit func(*config.Settings)) {
+	f.settingsMu.Lock()
+	defer f.settingsMu.Unlock()
+	edit(&f.settings)
 }
 
 func newFixture(t *testing.T) *fixture {
@@ -179,13 +248,19 @@ func newFixture(t *testing.T) *fixture {
 
 	f := &fixture{t: t, st: st, tg: newFakeTelegram(t), settings: config.DefaultSettings()}
 	f.bot = New(Options{
-		Store:       st,
-		Settings:    func() config.Settings { return f.settings },
+		Store: st,
+		Settings: func() config.Settings {
+			f.settingsMu.Lock()
+			defer f.settingsMu.Unlock()
+			return f.settings
+		},
 		API:         f.tg.URL,
 		PollTimeout: 1,
 		FirstPass:   20 * time.Millisecond,
 		PassEvery:   time.Hour, // passes in these tests are run by hand or by a kick
 		SendGap:     time.Millisecond,
+		// The router's reconciler is told when someone chooses a location.
+		LocationChanged: func() { f.routerKicks.Add(1) },
 	})
 	return f
 }
@@ -1168,5 +1243,550 @@ func TestAListTooBigForOneRichMessageGoesAsPlainText(t *testing.T) {
 	}
 	if len(f.tg.messages()) < 2 {
 		t.Error("the plain list was not split")
+	}
+}
+
+// waitBroadcast waits for a broadcast to stop, and returns how it ended.
+func waitBroadcast(t *testing.T, b *Bot) BroadcastStatus {
+	t.Helper()
+	var st BroadcastStatus
+	eventually(t, "the broadcast to finish", func() bool {
+		st = b.BroadcastStatus()
+		return st.State != "sending"
+	})
+	return st
+}
+
+func (f *fixture) quiet() {
+	f.settings.Telegram.WarnDays, f.settings.Telegram.WarnUsageBytes = 0, 0
+}
+
+// A message to everyone goes to each chat once: a customer with a phone and a
+// laptop on one chat is one person, not two, and someone who never connected is
+// nobody the bot can write to.
+func TestABroadcastReachesEveryChatOnce(t *testing.T) {
+	f := newFixture(t)
+	f.quiet()
+	f.peer("a", "Sara-phone", "10.0.0.2/32", nil)
+	f.peer("b", "Sara-laptop", "10.0.0.3/32", nil)
+	f.peer("c", "Omid-tv", "10.0.0.4/32", nil)
+	f.peer("d", "Never-connected", "10.0.0.5/32", nil)
+	f.connect("a", 100)
+	f.connect("b", 100)
+	f.connect("c", 200)
+	f.run()
+
+	started, err := f.bot.StartBroadcast("  سلام به همه\nServer maintenance tonight.  ")
+	if err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	if started.State != "sending" || started.Total != 2 {
+		t.Errorf("started = %+v, want it sending to the 2 chats", started)
+	}
+	done := waitBroadcast(t, f.bot)
+	if done.State != "done" || done.Sent != 2 || done.Failed != 0 || done.Blocked != 0 || done.FinishedAt == 0 {
+		t.Errorf("finished = %+v, want both chats reached", done)
+	}
+
+	got := map[int64][]string{}
+	for _, m := range f.tg.messages() {
+		got[m.Chat] = append(got[m.Chat], m.Text)
+	}
+	want := "سلام به همه\nServer maintenance tonight."
+	if len(got) != 2 || len(got[100]) != 1 || got[100][0] != want || len(got[200]) != 1 || got[200][0] != want {
+		t.Errorf("delivered %v, want the trimmed text once to each of the two chats", got)
+	}
+}
+
+// A customer who blocked the bot cannot be written to, now or by anything later,
+// so they are disconnected the way a warning would have disconnected them, and
+// counted as such rather than as a failure.
+func TestABroadcastDisconnectsChatsThatBlockedTheBot(t *testing.T) {
+	f := newFixture(t)
+	f.quiet()
+	f.peer("a", "a", "10.0.0.2/32", nil)
+	f.peer("b", "b", "10.0.0.3/32", nil)
+	f.peer("c", "c", "10.0.0.4/32", nil)
+	f.connect("a", 1)
+	f.connect("b", 1)
+	f.connect("c", 2)
+	f.tg.failChat[1] = fakeFailure{code: 403, description: "Forbidden: bot was blocked by the user"}
+	f.run()
+
+	if _, err := f.bot.StartBroadcast("hello"); err != nil {
+		t.Fatal(err)
+	}
+	done := waitBroadcast(t, f.bot)
+	if done.Sent != 1 || done.Blocked != 1 || done.Failed != 0 {
+		t.Errorf("finished = %+v, want 1 sent and 1 blocked", done)
+	}
+	for id, want := range map[string]bool{"a": false, "b": false, "c": true} {
+		if linked, _ := f.st.TelegramLinked(id); linked != want {
+			t.Errorf("%s linked = %v, want %v", id, linked, want)
+		}
+	}
+}
+
+// Telegram says how long to wait when it is asked too much, and the message is
+// then sent rather than dropped.
+func TestABroadcastWaitsOutARateLimit(t *testing.T) {
+	f := newFixture(t)
+	f.quiet()
+	f.peer("a", "a", "10.0.0.2/32", nil)
+	f.peer("b", "b", "10.0.0.3/32", nil)
+	f.connect("a", 1)
+	f.connect("b", 2)
+	f.tg.failOnce[1] = fakeFailure{code: 429, description: "Too Many Requests: retry after 1", retryAfter: 1}
+	f.run()
+
+	start := time.Now()
+	if _, err := f.bot.StartBroadcast("hello"); err != nil {
+		t.Fatal(err)
+	}
+	done := waitBroadcast(t, f.bot)
+	if done.Sent != 2 || done.Failed != 0 {
+		t.Errorf("finished = %+v, want both delivered once the limit lifted", done)
+	}
+	if time.Since(start) < 900*time.Millisecond {
+		t.Error("did not wait as long as Telegram asked")
+	}
+}
+
+func TestOnlyOneBroadcastRunsAtATime(t *testing.T) {
+	f := newFixture(t)
+	f.quiet()
+	f.peer("a", "a", "10.0.0.2/32", nil)
+	f.connect("a", 1)
+	f.tg.failOnce[1] = fakeFailure{code: 429, description: "Too Many Requests", retryAfter: 1}
+	f.run()
+
+	if _, err := f.bot.StartBroadcast("first"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.bot.StartBroadcast("second"); !errors.Is(err, ErrBroadcastBusy) {
+		t.Errorf("a second broadcast while one runs: %v, want ErrBroadcastBusy", err)
+	}
+	waitBroadcast(t, f.bot)
+	if _, err := f.bot.StartBroadcast("third"); err != nil {
+		t.Errorf("a broadcast after the last one finished: %v", err)
+	}
+	waitBroadcast(t, f.bot)
+	var texts []string
+	for _, m := range f.tg.messages() {
+		texts = append(texts, m.Text)
+	}
+	if strings.Join(texts, ",") != "first,third" {
+		t.Errorf("delivered %v, want first and third and never second", texts)
+	}
+}
+
+func TestABroadcastNeedsSomethingToSayAndSomeoneToSayItTo(t *testing.T) {
+	f := newFixture(t)
+	f.quiet()
+
+	// No bot yet: the text is fine, and there is nobody to send it with.
+	if _, err := f.bot.StartBroadcast("hello"); !errors.Is(err, ErrNotConfigured) {
+		t.Errorf("without a bot: %v, want ErrNotConfigured", err)
+	}
+	f.peer("a", "a", "10.0.0.2/32", nil)
+	f.run()
+	if _, err := f.bot.StartBroadcast("hello"); !errors.Is(err, ErrNobodyConnected) {
+		t.Errorf("with nobody connected: %v, want ErrNobodyConnected", err)
+	}
+	f.connect("a", 1)
+
+	for _, empty := range []string{"", "   ", "\n\t "} {
+		if _, err := f.bot.StartBroadcast(empty); !errors.Is(err, ErrEmptyBroadcast) {
+			t.Errorf("%q: %v, want ErrEmptyBroadcast", empty, err)
+		}
+	}
+	// Characters, not bytes: a message of 4000 Persian letters is allowed.
+	if _, err := f.bot.StartBroadcast(strings.Repeat("س", 4001)); !errors.Is(err, ErrBroadcastTooLong) {
+		t.Errorf("4001 characters: %v, want ErrBroadcastTooLong", err)
+	}
+	if _, err := f.bot.StartBroadcast(strings.Repeat("س", 4000)); err != nil {
+		t.Errorf("4000 characters: %v, want it accepted", err)
+	}
+	waitBroadcast(t, f.bot)
+}
+
+// If Telegram cannot be reached every send would wait out its timeout, so a long
+// list would take hours to fail one chat at a time. After a few in a row it stops
+// and says why.
+func TestABroadcastGivesUpWhenTelegramIsUnreachable(t *testing.T) {
+	f := newFixture(t)
+	f.quiet()
+	const chats = 20
+	for i := 0; i < chats; i++ {
+		id := fmt.Sprintf("p%02d", i)
+		f.peer(id, id, fmt.Sprintf("10.0.0.%d/32", i+2), nil)
+		f.connect(id, int64(i+1))
+	}
+	f.run()
+	dead := httptest.NewServer(http.NotFoundHandler())
+	dead.Close()
+	f.bot.opt.API = dead.URL
+
+	if _, err := f.bot.StartBroadcast("hello"); err != nil {
+		t.Fatal(err)
+	}
+	done := waitBroadcast(t, f.bot)
+	if done.State != "failed" || done.Sent != 0 || done.Failed >= chats || done.Failed == 0 ||
+		!strings.Contains(done.Error, "api.telegram.org") {
+		t.Errorf("finished = %+v, want it to stop early and say where to look", done)
+	}
+}
+
+func TestABroadcastStopsAtOnceIfTheTokenWasRevoked(t *testing.T) {
+	f := newFixture(t)
+	f.quiet()
+	for i := 0; i < 10; i++ {
+		id := fmt.Sprintf("p%02d", i)
+		f.peer(id, id, fmt.Sprintf("10.0.0.%d/32", i+2), nil)
+		f.connect(id, int64(i+1))
+	}
+	f.run()
+	f.tg.mu.Lock()
+	f.tg.revoked = true
+	f.tg.mu.Unlock()
+
+	if _, err := f.bot.StartBroadcast("hello"); err != nil {
+		t.Fatal(err)
+	}
+	done := waitBroadcast(t, f.bot)
+	if done.State != "failed" || done.Sent != 0 || done.Failed != 0 || !strings.Contains(done.Error, "token") {
+		t.Errorf("finished = %+v, want it to stop on the first answer and name the token", done)
+	}
+}
+
+// keyboardOf reads an inline keyboard out of a request's reply_markup.
+func keyboardOf(markup any) [][]button {
+	m, _ := markup.(map[string]any)
+	rows, _ := m["inline_keyboard"].([]any)
+	var out [][]button
+	for _, r := range rows {
+		var row []button
+		for _, b := range r.([]any) {
+			bm := b.(map[string]any)
+			text, _ := bm["text"].(string)
+			data, _ := bm["callback_data"].(string)
+			row = append(row, button{text, data})
+		}
+		out = append(out, row)
+	}
+	return out
+}
+
+// press is a customer tapping a button on one of the bot's messages.
+func (f *fakeTelegram) press(chat, messageID int64, chatType, data string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.nextID++
+	f.updates = append(f.updates, map[string]any{
+		"update_id": f.nextID,
+		"callback_query": map[string]any{
+			"id":   fmt.Sprintf("cb%d", f.nextID),
+			"from": map[string]any{"id": chat},
+			"message": map[string]any{
+				"message_id": messageID,
+				"chat":       map[string]any{"id": chat, "type": chatType},
+			},
+			"data": data,
+		},
+	})
+}
+
+func (f *fakeTelegram) callbackAnswers() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]string(nil), f.answered...)
+}
+
+func (f *fakeTelegram) edits() []editedMessage {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]editedMessage(nil), f.edited...)
+}
+
+// ----- /location
+
+func (f *fixture) locations() {
+	f.settings.Telegram.WarnDays, f.settings.Telegram.WarnUsageBytes = 0, 0
+	f.settings.Locations = config.LocationSettings{DefaultLabel: "Germany", Items: []config.Location{
+		{Key: "usa1", Label: "USA", List: "usa"}, {Key: "uk01", Label: "UK", List: "uk"},
+	}}
+}
+
+func (f *fixture) locationOf(peer string) string {
+	f.t.Helper()
+	p, err := f.st.GetPeer(peer, time.Now().UnixMilli())
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	return p.Location
+}
+
+// A customer with a phone and a laptop on one chat gets one message for each, with
+// its own buttons, because each has its own address and so its own way out.
+func TestLocationOffersEachSubscriptionItsChoices(t *testing.T) {
+	f := newFixture(t)
+	f.locations()
+	f.peer("a", "Sara-phone", "10.0.0.2/32", nil)
+	f.peer("b", "Sara-tv", "10.0.0.3/32", nil)
+	f.peer("c", "Omid-tv", "10.0.0.4/32", nil)
+	f.connect("a", 1)
+	f.connect("b", 1)
+	f.connect("c", 2)
+	f.st.SetPeerLocation("a", "usa1")
+	f.run()
+
+	f.tg.say(1, "private", "/location@wgui_test_bot")
+	eventually(t, "both messages", func() bool { return len(f.tg.messages()) >= 2 })
+	got := f.tg.messages()
+	if len(got) != 2 || got[0].Chat != 1 || got[1].Chat != 1 {
+		t.Fatalf("sent %+v, want two messages to the chat that asked and none to the other chat's", got)
+	}
+
+	if want := "Sara-phone\nLocation: USA\nChoose where your traffic leaves from:"; got[0].Text != want {
+		t.Errorf("first message = %q, want %q", got[0].Text, want)
+	}
+	if !strings.HasPrefix(got[1].Text, "Sara-tv\nLocation: Germany") {
+		t.Errorf("second message = %q, want the default's name for a peer that never chose", got[1].Text)
+	}
+	// The default first, then the operator's, the current one ticked.
+	labels := func(k [][]button) []string {
+		var out []string
+		for _, row := range k {
+			for _, b := range row {
+				out = append(out, b.Text)
+			}
+		}
+		return out
+	}
+	if g := strings.Join(labels(got[0].Keyboard), "|"); g != "Germany|✓ USA|UK" {
+		t.Errorf("buttons = %s, want the default, the current ticked, and the rest", g)
+	}
+	if g := strings.Join(labels(got[1].Keyboard), "|"); g != "✓ Germany|USA|UK" {
+		t.Errorf("buttons = %s, want the default ticked for a peer that never chose", g)
+	}
+	for _, row := range got[0].Keyboard {
+		for _, b := range row {
+			// Telegram allows 64 bytes of callback data.
+			if len(b.Data) == 0 || len(b.Data) > 64 || !strings.HasPrefix(b.Data, "loc:") {
+				t.Errorf("button %q carries %q", b.Text, b.Data)
+			}
+		}
+	}
+}
+
+func TestTappingALocationChangesIt(t *testing.T) {
+	f := newFixture(t)
+	f.locations()
+	f.peer("a", "Sara-phone", "10.0.0.2/32", nil)
+	f.peer("b", "Sara-tv", "10.0.0.3/32", nil)
+	f.connect("a", 1)
+	f.connect("b", 1)
+	f.run()
+
+	f.tg.say(1, "private", "/location")
+	eventually(t, "the messages", func() bool { return len(f.tg.messages()) >= 2 })
+	phone := f.tg.messages()[0]
+	var uk button
+	for _, row := range phone.Keyboard {
+		for _, b := range row {
+			if b.Text == "UK" {
+				uk = b
+			}
+		}
+	}
+
+	f.tg.press(1, phone.ID, "private", uk.Data)
+	eventually(t, "the change", func() bool { return f.locationOf("a") == "uk01" })
+
+	if f.locationOf("b") != "" {
+		t.Errorf("the other subscription changed too: %q", f.locationOf("b"))
+	}
+	if f.routerKicks.Load() != 1 {
+		t.Errorf("the router was told %d times, want once", f.routerKicks.Load())
+	}
+	eventually(t, "the answer and the edit", func() bool { return len(f.tg.callbackAnswers()) == 1 && len(f.tg.edits()) == 1 })
+	if a := f.tg.callbackAnswers()[0]; !strings.Contains(a, "Sara-phone") || !strings.Contains(a, "UK") {
+		t.Errorf("answer = %q, want it to name the subscription and the place", a)
+	}
+	e := f.tg.edits()[0]
+	if e.Chat != 1 || e.ID != phone.ID || !strings.Contains(e.Text, "Location: UK") {
+		t.Errorf("edit = %+v, want the message the button was on to show the new place", e)
+	}
+	var ticked []string
+	for _, row := range e.Keyboard {
+		for _, b := range row {
+			if strings.HasPrefix(b.Text, "✓") {
+				ticked = append(ticked, b.Text)
+			}
+		}
+	}
+	if len(ticked) != 1 || ticked[0] != "✓ UK" {
+		t.Errorf("ticked = %v after the edit, want only UK", ticked)
+	}
+}
+
+// Choosing the default is a choice, and different from never having chosen: it
+// takes the peer out of every list, where not choosing leaves it alone.
+func TestChoosingTheDefaultIsRememberedAsAChoice(t *testing.T) {
+	f := newFixture(t)
+	f.locations()
+	f.peer("a", "Sara-phone", "10.0.0.2/32", nil)
+	f.connect("a", 1)
+	f.st.SetPeerLocation("a", "usa1")
+	f.run()
+
+	f.tg.say(1, "private", "/location")
+	eventually(t, "the message", func() bool { return len(f.tg.messages()) >= 1 })
+	msg := f.tg.messages()[0]
+	f.tg.press(1, msg.ID, "private", msg.Keyboard[0][0].Data) // the first button is the default
+	eventually(t, "the change", func() bool { return f.locationOf("a") == store.DefaultChoice })
+}
+
+// Tapping where you already are is not a change: nothing is written, the router
+// is not disturbed, and Telegram's refusal to edit a message into itself is not
+// an error anyone needs to hear about.
+func TestTappingTheCurrentLocationChangesNothing(t *testing.T) {
+	f := newFixture(t)
+	f.locations()
+	f.peer("a", "Sara-phone", "10.0.0.2/32", nil)
+	f.connect("a", 1)
+	f.st.SetPeerLocation("a", "usa1")
+	f.run()
+
+	f.tg.say(1, "private", "/location")
+	eventually(t, "the message", func() bool { return len(f.tg.messages()) >= 1 })
+	msg := f.tg.messages()[0]
+	f.tg.press(1, msg.ID, "private", msg.Keyboard[1][0].Data) // USA, which it is already in
+	eventually(t, "the answer", func() bool { return len(f.tg.callbackAnswers()) == 1 })
+	if f.routerKicks.Load() != 0 || f.locationOf("a") != "usa1" {
+		t.Errorf("kicks=%d location=%q, want nothing to have changed", f.routerKicks.Load(), f.locationOf("a"))
+	}
+}
+
+// A button is only ever honoured for a subscription connected to the chat it was
+// pressed in. Telegram does not let one customer press another's buttons, but a
+// button names a subscription, and the bot checks it is one of theirs anyway.
+func TestAButtonForSomeoneElsesSubscriptionDoesNothing(t *testing.T) {
+	f := newFixture(t)
+	f.locations()
+	f.peer("a", "Sara-phone", "10.0.0.2/32", nil)
+	f.peer("b", "Omid-tv", "10.0.0.3/32", nil)
+	f.connect("a", 1)
+	f.connect("b", 2)
+	f.run()
+
+	f.tg.say(1, "private", "/location")
+	eventually(t, "the message", func() bool { return len(f.tg.messages()) >= 1 })
+	saras := f.tg.messages()[0].Keyboard[2][0].Data // UK, for Sara's phone
+
+	// The same data, pressed from the other customer's chat.
+	f.tg.press(2, 999, "private", saras)
+	eventually(t, "the refusal", func() bool { return len(f.tg.callbackAnswers()) == 1 })
+	if f.locationOf("a") != "" || f.locationOf("b") != "" || f.routerKicks.Load() != 0 {
+		t.Errorf("a=%q b=%q kicks=%d, want nothing changed", f.locationOf("a"), f.locationOf("b"), f.routerKicks.Load())
+	}
+	if len(f.tg.edits()) != 0 {
+		t.Error("a message was edited for a press that did nothing")
+	}
+}
+
+func TestAButtonForALocationThatWasRemovedIsRefused(t *testing.T) {
+	f := newFixture(t)
+	f.locations()
+	f.peer("a", "Sara-phone", "10.0.0.2/32", nil)
+	f.connect("a", 1)
+	f.run()
+
+	f.tg.say(1, "private", "/location")
+	eventually(t, "the message", func() bool { return len(f.tg.messages()) >= 1 })
+	msg := f.tg.messages()[0]
+	usa := msg.Keyboard[1][0].Data
+
+	f.change(func(s *config.Settings) { s.Locations.Items = s.Locations.Items[1:] }) // USA is taken away
+	f.tg.press(1, msg.ID, "private", usa)
+	eventually(t, "the answer", func() bool { return len(f.tg.callbackAnswers()) == 1 })
+	if f.locationOf("a") != "" {
+		t.Errorf("location = %q, want a removed place not to be chosen", f.locationOf("a"))
+	}
+	if got := f.tg.callbackAnswers()[0]; got != f.settings.Telegram.Messages.LocationGone {
+		t.Errorf("answer = %q, want the 'no longer available' message", got)
+	}
+}
+
+func TestLocationWithNothingToChooseOrNobodyConnected(t *testing.T) {
+	f := newFixture(t)
+	f.settings.Telegram.WarnDays, f.settings.Telegram.WarnUsageBytes = 0, 0
+	f.peer("a", "Sara-phone", "10.0.0.2/32", nil)
+	f.connect("a", 1)
+	f.run()
+
+	// No locations defined: say so, and offer no buttons.
+	f.tg.say(1, "private", "/location")
+	eventually(t, "the answer", func() bool { return len(f.tg.messages()) >= 1 })
+	got := f.tg.messages()[0]
+	if got.Text != f.settings.Telegram.Messages.LocationNone || len(got.Keyboard) != 0 {
+		t.Errorf("sent %+v, want the 'not available' message and no buttons", got)
+	}
+
+	// Locations, but a chat with nothing connected.
+	f.locations()
+	f.tg.forget()
+	f.tg.say(9, "private", "/location")
+	eventually(t, "the answer", func() bool { return len(f.tg.messages()) >= 1 })
+	if got := f.tg.messages()[0]; got.Text != f.settings.Telegram.Messages.ListEmpty || len(got.Keyboard) != 0 {
+		t.Errorf("sent %+v, want the 'nothing connected' message", got)
+	}
+}
+
+// Only a private chat is ever spoken to, and a button pressed anywhere else is no
+// request from a customer.
+func TestLocationIgnoresGroupsAndCallbacksFromThem(t *testing.T) {
+	f := newFixture(t)
+	f.locations()
+	f.peer("a", "Sara-phone", "10.0.0.2/32", nil)
+	f.connect("a", 1)
+	f.run()
+
+	f.tg.say(-5, "supergroup", "/location")
+	f.tg.press(-5, 7, "supergroup", "loc:00000000:usa1")
+	f.tg.say(1, "private", "hello") // a marker
+	eventually(t, "the marker", func() bool { return len(f.tg.messages()) >= 1 })
+	if got := f.tg.messages(); len(got) != 1 || got[0].Chat != 1 {
+		t.Errorf("sent %+v, want only the private chat answered", got)
+	}
+	if n := len(f.tg.callbackAnswers()); n > 1 {
+		t.Errorf("%d callback answers for a group's button", n)
+	}
+	if f.routerKicks.Load() != 0 {
+		t.Error("the router was told about a press in a group")
+	}
+}
+
+// What the customer's own words say is the operator's to choose, like the rest.
+func TestTheLocationMessagesAreWhatTheOperatorWrote(t *testing.T) {
+	f := newFixture(t)
+	f.locations()
+	f.settings.Locations.DefaultLabel = "آلمان"
+	f.settings.Telegram.Messages.Location = "{name} — مکان: {location}"
+	f.settings.Telegram.Messages.LocationChanged = "{name} حالا از {location} استفاده می‌کند."
+	f.peer("a", "اشتراک-من", "10.0.0.2/32", nil)
+	f.connect("a", 1)
+	f.run()
+
+	f.tg.say(1, "private", "/location")
+	eventually(t, "the message", func() bool { return len(f.tg.messages()) >= 1 })
+	msg := f.tg.messages()[0]
+	if msg.Text != "اشتراک-من — مکان: آلمان" {
+		t.Errorf("message = %q", msg.Text)
+	}
+	f.tg.press(1, msg.ID, "private", msg.Keyboard[1][0].Data)
+	eventually(t, "the answer", func() bool { return len(f.tg.callbackAnswers()) == 1 })
+	if got := f.tg.callbackAnswers()[0]; got != "اشتراک-من حالا از USA استفاده می‌کند." {
+		t.Errorf("answer = %q", got)
 	}
 }

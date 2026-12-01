@@ -41,7 +41,11 @@ able to reach the panel at all already proves you hold a valid key.
 - **Server traffic** — what each server carried over the last hour, day, week
   and month, with a reset.
 - **Telegram warnings** — a bot that tells a customer, in their own language,
-  before their data or time runs out.
+  before their data or time runs out, and that you can use to message everyone
+  you have connected.
+- **Locations** — customers choose where their traffic leaves from, on their own
+  page or in Telegram, and wgui keeps your [mini-net-man](https://github.com/alirezasn3/mini-net-man)
+  address lists in line with their choices.
 - **Updates from the panel** — a notice when a new release is out, its
   changelog, and an install that checks the download before swapping it in and
   keeps the previous version to go back to.
@@ -685,11 +689,14 @@ subscription whose whole allowance is smaller than the threshold is warned as so
 as it is connected; lower the threshold if that is not what you want.
 
 **What it says.** Everything the bot says is text you can change, because your
-customers are the ones reading it. Under *What the bot says* are ten messages:
+customers are the ones reading it. Under *What the bot says* are fourteen messages:
 the confirmation, the answer to a link that does not work, the answer to anything
-else sent to the bot, the two warnings, and five for `/list` — what it says about
+else sent to the bot, the two warnings, five for `/list` — what it says about
 each subscription, the line under a group for each of its members, the two column
-headings used when `/list` is a table, and what it says when there are none. They are plain
+headings used when `/list` is a table, and what it says when there are none — and
+four for `/location`: what it says above each subscription's buttons, the answer
+to a tap, what it says when there is nothing to choose, and the answer to a button
+for a place that has since been removed. They are plain
 text with `{placeholders}`: `{name}` is the subscription, and the warnings also
 have `{remaining}`, `{expires}`, `{days}` and `{hours}`. The `/list` message is
 filled in once for each subscription — or once for a group, when several of its
@@ -728,6 +735,23 @@ Persian, Hebrew or another right-to-left script than in any other, not counting 
 placeholders, so a Persian message about subscriptions named in English is still
 Persian. The member line message is not used in a table; the column headings are.
 
+**Messaging everyone.** Under the bot's settings, *Message everyone* sends one
+message from the bot to every customer who has connected a subscription — for an
+outage, a new server, a price. Write it, check the count of chats it will reach,
+and confirm; it is sent in the background, a chat at a time, and the page shows its
+progress. A customer with several subscriptions is one chat and gets it once, and
+nobody who never connected is written to, since the bot cannot. It is plain text,
+up to 4000 characters, in whatever language you write.
+
+It is careful in the ways a message to hundreds of people has to be. It stays inside
+Telegram's limit of about thirty messages a second. When Telegram says to slow down
+it waits as long as it is told and then sends the message it was on, rather than
+skipping it. A customer who has blocked the bot is disconnected, as a warning would
+disconnect them, and is counted as such rather than as a failure. If Telegram cannot
+be reached, or has stopped accepting the bot's token, it stops after a few tries and
+says why, instead of working through the whole list one timeout at a time. Only one
+message goes out at a time. What was said is not written to the log.
+
 **Where it runs.** On the master only. Two servers reading one bot's messages take
 them from each other, and every warning would go out twice. On a node, Settings
 and every peer's page work as usual and carry what they need to the master, which
@@ -742,6 +766,71 @@ the card in Settings says so, and why.
 another program already does — an earlier bot using the same token, say — wgui
 reports the conflict instead of fighting it; stop the other one, or give wgui a
 bot of its own. A bot with a webhook set shows the same error.
+
+### Locations
+
+Customers can choose where their traffic leaves from: say, Germany by default, or
+the USA, or the UK. wgui does not route anything itself. It does it through
+[mini-net-man](https://github.com/alirezasn3/mini-net-man), which routes by
+**address list**: a client whose address is in the `usa` list is sent out through
+the USA server by whatever rules you gave mini-net-man, and one in no list goes the
+default way. So choosing a location is nothing more than being in one list and out
+of the others, and wgui makes that so.
+
+**Setting it up.** Under **Settings → Locations**, name the default (what customers
+see for "no list"), and add each place with the name customers see and the name of
+its mini-net-man address list. List names follow mini-net-man's own rule — a letter
+first, then letters, digits and `_ - .`, at most 24 characters — and anything else
+is refused with the reason when you save, not silently changed. Renaming a place, or
+pointing it at another list, does not lose anyone's choice. Then give this server its
+router: the address of its mini-net-man and an API token made there under *Settings →
+API tokens*, which has to be able to change address lists, not read-only. The
+connection is saved as soon as mini-net-man has answered to it, so a typo is heard
+about at once. mini-net-man only answers addresses in its *Allowed client IPs*, so add
+this server's there.
+
+**Choosing.** A customer picks from the *Location* box on their own page. In Telegram
+they send `/location` and get one message for each of their subscriptions, with a
+button for each place and a tick on the one it is in; tapping one changes it and the
+message updates. Each subscription has its own address, so each chooses for itself: a
+customer with a phone and a laptop can have them leave from different places. The
+admin who owns a peer, and a reseller for its own customers, can choose for them too.
+A tap only ever applies to a subscription connected to the chat it was made in.
+
+**What wgui will and will not touch.** This matters, because a router's lists may
+hold things you put there. wgui only ever deals with entries for a **single client
+address** in a **location list**, and with the entries it made itself, which carry a
+comment beginning `wgui:` so it can recognise them later. It never touches a network,
+a range or a domain name, anything in a list that is not one of your locations, or an
+entry of yours for a customer who has never chosen. Only a customer who has chosen
+is wgui's to place: choosing anywhere, **including choosing the default**, makes the
+peer wgui's, and from then on it is moved out of every location list but the one it
+chose. That is why the default is a choice and not the same as never having chosen:
+choosing it takes the peer out of every list, and never choosing leaves it exactly
+where you put it. A customer who chose a place that you then removed is treated as on
+the default, and the entries wgui made for it are taken out.
+
+**Several servers.** The choice lives on the peer, so it is replicated to every node
+with the rest of the peers, and a choice made on a node is carried to the master like
+any other change. Every server keeps its own router in line — each may have its own
+mini-net-man, or only some, or none — so the connection is set on each server and is
+never copied: it is stored with the secrets, and the token is never returned by the
+API. A master and its nodes that share a single mini-net-man can all be pointed at it;
+doing the same thing twice changes nothing.
+
+**When something goes wrong.** The router being down when someone chooses does not lose
+the choice: it is stored first, and retried, backing off up to two minutes, until it
+lands. Settings shows whether this server's router is in line and, if not, what is
+wrong in words for whoever has to fix it — a wrong token, a read-only token, an address
+that is not allowed, a redirect. Redirects are not followed, because the token would go
+with them. It is also checked every ten minutes, in case someone changed the lists by
+hand, and reads *all* the router's address entries each time, so if you keep very large
+blocklists there it is worth knowing it does. Within a pass it takes a peer out of its
+old list before putting it in the new one, so a failure half way leaves it somewhere
+rather than in two places at once.
+
+Removing the router connection leaves the entries already made where they are: with no
+way to reach the router there is no way to take them out.
 
 ### Network rules on the dashboard
 

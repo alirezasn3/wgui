@@ -9,7 +9,7 @@ import (
 )
 
 // schemaVersion is bumped whenever a new migration is appended to migrations.
-const schemaVersion = 9
+const schemaVersion = 10
 
 // migrations[i] upgrades the database from user_version i to i+1.
 var migrations = []string{
@@ -287,6 +287,14 @@ CREATE TABLE telegram_warned (
     sent_at INTEGER NOT NULL,
     PRIMARY KEY (peer_id, kind)
 );
+`,
+	// v9 -> v10: where a customer's traffic leaves from. The empty string means
+	// the peer has never chosen, which wgui takes to mean: leave it alone, and
+	// whatever an operator did by hand stays as it was. Otherwise it is the key of
+	// a location, or "default" for having chosen none. It lives on the peer, not in
+	// a table of its own, because that is what replicates to the nodes.
+	`
+ALTER TABLE peers ADD COLUMN location TEXT NOT NULL DEFAULT '';
 `,
 }
 

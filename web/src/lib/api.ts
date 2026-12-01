@@ -12,7 +12,10 @@ import type {
 	RuleSet,
 	Script,
 	ScriptRun,
+	BroadcastStatus,
+	LocationsView,
 	PeerTelegram,
+	RouterStatus,
 	Settings,
 	SystemStatus,
 	TelegramLink,
@@ -155,6 +158,27 @@ export const api = {
 		request<TelegramLink>(`/peers/${encodeURIComponent(id)}/telegram`, { method: 'POST' }),
 	unlinkPeerTelegram: (id: string) =>
 		request<void>(`/peers/${encodeURIComponent(id)}/telegram`, { method: 'DELETE' }),
+	broadcast: (message: string) =>
+		request<BroadcastStatus>('/telegram/broadcast', {
+			method: 'POST',
+			body: JSON.stringify({ message })
+		}),
+	broadcastStatus: () => request<BroadcastStatus>('/telegram/broadcast'),
+	locations: () => request<LocationsView>('/locations'),
+	setPeerLocation: (id: string, location: string) =>
+		request<{ location: string }>(`/peers/${encodeURIComponent(id)}/location`, {
+			method: 'PUT',
+			body: JSON.stringify({ location })
+		}),
+	routerStatus: () => request<RouterStatus>('/locations/connection'),
+	/** Checks the router answers, and keeps the connection if it does. Token is write-only. */
+	setRouter: (url: string, token: string, insecure: boolean) =>
+		request<RouterStatus>('/locations/connection', {
+			method: 'PUT',
+			body: JSON.stringify({ url, token, insecure })
+		}),
+	removeRouter: () => request<RouterStatus>('/locations/connection', { method: 'DELETE' }),
+	applyLocations: () => request<RouterStatus>('/locations/apply', { method: 'POST' }),
 	updateStatus: () => request<UpdateStatus>('/update'),
 	checkForUpdate: () => request<UpdateStatus>('/update/check', { method: 'POST' }),
 	installUpdate: (version: string) =>

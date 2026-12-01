@@ -3,6 +3,7 @@
 	import { app } from '$lib/app.svelte';
 	import Icon from '$lib/components/Icon.svelte';
 	import LimitInput from '$lib/components/LimitInput.svelte';
+	import Locations from '$lib/components/Locations.svelte';
 	import QrCode from '$lib/components/QrCode.svelte';
 	import SystemTuning from '$lib/components/SystemTuning.svelte';
 	import TelegramBot from '$lib/components/TelegramBot.svelte';
@@ -429,6 +430,8 @@
 				the cost of more writes.
 			</p>
 		</section>
+
+		<Locations bind:locations={settings.locations} />
 
 		<TelegramBot bind:telegram={settings.telegram} />
 

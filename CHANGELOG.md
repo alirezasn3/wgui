@@ -4,6 +4,63 @@ Each version's section becomes its release notes on GitHub, and is what a
 running panel shows an admin before installing the update. Newest first;
 `make release` refuses a tag that has no section here.
 
+## v2.5.0
+
+### Added
+
+- **Message everyone.** Under Settings → Telegram bot, write a message and send it
+  from the bot to every customer who has connected a subscription: for an outage, a
+  new server, a price. The page shows how many chats it will reach, asks you to
+  confirm, and shows progress while it is sent in the background. A customer with
+  several subscriptions is one chat and gets it once. It stays inside Telegram's
+  rate limit, waits as long as Telegram asks and then sends the message it was on,
+  disconnects anyone who has blocked the bot, and stops with a reason, rather than
+  grinding through the list, if Telegram cannot be reached or refuses the token.
+  Plain text up to 4000 characters; what was said is not written to the log.
+- **Locations.** Customers can choose where their traffic leaves from. It works
+  through [mini-net-man](https://github.com/alirezasn3/mini-net-man), which routes
+  a client by the address list it is in. Under Settings → Locations you label the
+  default (no list), add places with the name customers see and the name of their
+  address list, and give each server its router: mini-net-man's address and an API
+  token. The connection is tested before it is saved, and the token is never shown
+  again. List names are checked against mini-net-man's own rule and refused with the
+  reason, not changed.
+- **Customers choose** from a *Location* box on their own peer page, or by sending
+  `/location` to the bot, which answers with a button for each place for each of
+  their subscriptions. Admins, and resellers for their own customers, can choose for
+  a peer too. Four new messages under *What the bot says* are the wording of
+  `/location`.
+- **wgui keeps the router in line, and touches only its own.** It adds and removes
+  entries for a single client address in your location lists, and entries it made
+  itself (their comment begins `wgui:`). Hand-made entries, networks, ranges,
+  domains, other lists, and the entries of a customer who has never chosen are left
+  alone. Choosing the default takes the peer out of every location list; a place you
+  later remove counts as the default. An unreachable router loses nothing: the
+  choice is kept and retried, and Settings says what is wrong. The lists are also
+  checked every ten minutes in case someone changed them by hand.
+- The choice replicates to nodes like the rest of a peer, and each server updates its
+  own router, so one mini-net-man for the whole fleet and one per server both work.
+
+### Notes
+
+- Each pass reads the router's whole address-list table. With very large blocklists
+  that is a lot to read, though it only happens on a change and every ten minutes.
+- A read-only token passes the connection test but cannot change lists; Settings
+  reports it on the first change. Create the token with write access.
+- mini-net-man answers only the addresses in its *Allowed client IPs*: add each
+  wgui server's.
+- Whether a client's existing connections move to the new location depends on your
+  mini-net-man rules, not on wgui.
+- The progress of a broadcast is kept in memory: restarting the master while one is
+  being sent drops the rest of it.
+
+### Upgrading
+
+The database gains a column for each peer's choice and is migrated on start;
+a backup is kept by the in-panel updater as usual. Update the master first, then the
+nodes. Nothing changes for customers until you set up Locations: no router is
+configured, so no list is touched.
+
 ## v2.4.0
 
 ### Added

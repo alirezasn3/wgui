@@ -68,6 +68,7 @@ v AS (
         COALESCE(ls.server_id, '')        AS seen_on_id,
         COALESCE(ls.server_name, '')      AS seen_on,
         COALESCE(loc.last_handshake_at, 0) AS local_handshake_at,
+        p.location                        AS location,
         -- Joining a group hands the group the whole say over data and time: its
         -- allowance and expiry replace the member's own rather than competing
         -- with them, and the usage measured against that allowance is the
@@ -111,7 +112,7 @@ const peerColumns = `
     allowed_usage, expires_at, total_tx, total_rx, manually_disabled,
     last_handshake_at, last_endpoint, note, usage_reset_at, created_at, updated_at,
     usage, g_allowed_usage, g_expires_at, g_used, shared_count,
-    seen_on_id, seen_on, local_handshake_at, status`
+    seen_on_id, seen_on, local_handshake_at, location, status`
 
 func scanPeer(sc interface{ Scan(...any) error }) (*Peer, error) {
 	var p Peer
@@ -121,7 +122,7 @@ func scanPeer(sc interface{ Scan(...any) error }) (*Peer, error) {
 		&p.AllowedUsage, &p.ExpiresAt, &p.TotalTX, &p.TotalRX, &p.ManuallyDisabled,
 		&p.LastHandshakeAt, &p.LastEndpoint, &p.Note, &p.UsageResetAt, &p.CreatedAt, &p.UpdatedAt,
 		&p.Usage, &p.GroupAllowedUsage, &p.GroupExpiresAt, &p.GroupUsage, &p.SharedCount,
-		&p.SeenOnID, &p.SeenOn, &p.LocalHandshakeAt, &p.Status,
+		&p.SeenOnID, &p.SeenOn, &p.LocalHandshakeAt, &p.Location, &p.Status,
 	)
 	if err != nil {
 		return nil, err
@@ -341,7 +342,7 @@ func (s *Store) ListPeers(f PeerFilter) ([]*Peer, int, error) {
 			&p.AllowedUsage, &p.ExpiresAt, &p.TotalTX, &p.TotalRX, &p.ManuallyDisabled,
 			&p.LastHandshakeAt, &p.LastEndpoint, &p.Note, &p.UsageResetAt, &p.CreatedAt, &p.UpdatedAt,
 			&p.Usage, &p.GroupAllowedUsage, &p.GroupExpiresAt, &p.GroupUsage, &p.SharedCount,
-			&p.SeenOnID, &p.SeenOn, &p.LocalHandshakeAt, &p.Status,
+			&p.SeenOnID, &p.SeenOn, &p.LocalHandshakeAt, &p.Location, &p.Status,
 			&total,
 		)
 		if err != nil {

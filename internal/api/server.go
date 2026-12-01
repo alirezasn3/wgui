@@ -36,6 +36,7 @@ type Server struct {
 	forwarder       Forwarder
 	updater         *update.Updater
 	telegram        TelegramBot
+	locations       LocationManager
 }
 
 func New(st *store.Store, eng *engine.Engine, runner *scripts.Runner, cfg *config.Config, settings config.Settings, log *slog.Logger) *Server {
@@ -162,6 +163,18 @@ func (s *Server) Handler() *echo.Echo {
 	// there: the master is where the token, the links and the chats are.
 	api.GET("/telegram", s.getTelegram, s.forwardToMaster)
 	api.PUT("/telegram/token", s.putTelegramToken, s.forwardToMaster)
+	api.POST("/telegram/broadcast", s.postBroadcast, s.forwardToMaster)
+
+	// Where a customer's traffic leaves from. Choosing is a write to the peer, so
+	// a node carries it to the master; the connection to a router is each
+	// server's own, and is never carried anywhere.
+	api.GET("/locations", s.getLocations)
+	api.PUT("/peers/:id/location", s.putPeerLocation, s.forwardToMaster)
+	api.GET("/locations/connection", s.getLocationConnection)
+	api.PUT("/locations/connection", s.putLocationConnection)
+	api.DELETE("/locations/connection", s.deleteLocationConnection)
+	api.POST("/locations/apply", s.applyLocations)
+	api.GET("/telegram/broadcast", s.getBroadcast, s.forwardToMaster)
 	api.GET("/peers/:id/telegram", s.getPeerTelegram, s.forwardToMaster)
 	api.POST("/peers/:id/telegram", s.linkPeerTelegram, s.forwardToMaster)
 	api.DELETE("/peers/:id/telegram", s.unlinkPeerTelegram, s.forwardToMaster)

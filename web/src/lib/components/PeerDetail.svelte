@@ -15,6 +15,7 @@
 	import CopyButton from './CopyButton.svelte';
 	import Icon from './Icon.svelte';
 	import Modal from './Modal.svelte';
+	import PeerLocation from './PeerLocation.svelte';
 	import QrCode from './QrCode.svelte';
 	import StatusTag from './StatusTag.svelte';
 	import TelegramLink from './TelegramLink.svelte';
@@ -395,6 +396,7 @@
 				<!-- Whoever may change the peer, and the peer itself: a customer
 				     connecting their own subscription is the point of it. -->
 				{#if canModify || peer.id === app.session?.peerId}
+					<PeerLocation {peer} />
 					<TelegramLink peerId={peer.id} />
 				{/if}
 

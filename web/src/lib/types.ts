@@ -41,6 +41,8 @@ export interface Peer {
 	seenOnId: string;
 	/** When this server last saw the peer; lastHandshakeAt is when any server did. */
 	localHandshakeAt: number;
+	/** Where its traffic leaves from: '' never chosen, 'default', or a location's key. */
+	location: string;
 
 	/** Live values, read from the interface and never stored. */
 	txSpeed: number;
@@ -140,6 +142,19 @@ export interface Settings {
 	};
 	usageFlushSeconds: number;
 	telegram: TelegramSettings;
+	locations: LocationSettings;
+}
+
+/** A location as an admin edits it. Its key is made by the server when it is added. */
+export interface LocationDefinition {
+	key?: string;
+	label: string;
+	list: string;
+}
+
+export interface LocationSettings {
+	defaultLabel: string;
+	items: LocationDefinition[];
 }
 
 /** Everything the Telegram bot says. Plain text, with {placeholders}. */
@@ -154,6 +169,10 @@ export interface TelegramMessages {
 	listMember: string;
 	listNameColumn: string;
 	listUsedColumn: string;
+	location: string;
+	locationChanged: string;
+	locationNone: string;
+	locationGone: string;
 }
 
 export interface TelegramSettings {
@@ -172,8 +191,49 @@ export interface TelegramStatus {
 	username: string;
 	running: boolean;
 	error?: string;
-	/** How many peers are connected to a chat. */
+	/** How many peers are connected to a chat, and how many chats that is. */
 	linked: number;
+	chats: number;
+}
+
+/** A message to everyone connected to the bot, under way or finished. */
+export interface BroadcastStatus {
+	state: 'idle' | 'sending' | 'done' | 'failed';
+	total: number;
+	sent: number;
+	failed: number;
+	/** Chats that had blocked the bot, now disconnected. */
+	blocked: number;
+	startedAt: number;
+	finishedAt: number;
+	error?: string;
+}
+
+/** A place a customer's traffic can leave from. */
+export interface LocationOption {
+	key: string;
+	label: string;
+	/** The router's address list; only an admin is told. */
+	list?: string;
+}
+
+/** What can be chosen, as everyone sees it. */
+export interface LocationsView {
+	defaultKey: string;
+	defaultLabel: string;
+	locations: LocationOption[];
+}
+
+/** How this server's connection to its router is doing. The token is never in it. */
+export interface RouterStatus {
+	configured: boolean;
+	url: string;
+	insecure: boolean;
+	healthy: boolean;
+	lastOkAt: number;
+	error?: string;
+	/** Peers that have chosen a location. */
+	peers: number;
 }
 
 /** Whether a peer can be connected to the bot, and whether it is. */

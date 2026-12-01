@@ -54,6 +54,10 @@ type Options struct {
 	FirstPass   time.Duration // how long after starting the first warning pass runs
 	PassEvery   time.Duration // how often warnings are looked for
 	SendGap     time.Duration // pause between messages, to stay under Telegram's rate limits
+
+	// LocationChanged is called when a customer chooses where their traffic leaves
+	// from, so whatever keeps the router in line can do it now.
+	LocationChanged func()
 }
 
 // Status is what the panel shows about the bot.
@@ -65,8 +69,10 @@ type Status struct {
 	Running bool `json:"running"`
 	// Error is why it is not, in words that say what to do.
 	Error string `json:"error,omitempty"`
-	// Linked is how many peers are connected to a chat.
+	// Linked is how many peers are connected to a chat, and Chats how many chats
+	// that is: what a message to everyone would reach.
 	Linked int `json:"linked"`
+	Chats  int `json:"chats"`
 }
 
 // Bot is the warning bot. It runs on the master only: two servers reading one
@@ -80,6 +86,13 @@ type Bot struct {
 
 	changed chan struct{} // the token was set or removed
 	kick    chan struct{} // look for warnings now
+
+	// runCtx is the context the bot was started with, which a broadcast outlives
+	// the request that began it by: it ends when the bot does.
+	runCtx context.Context
+	// job is the broadcast under way or the last to finish.
+	jobMu sync.Mutex
+	job   BroadcastStatus
 }
 
 func New(opt Options) *Bot {
@@ -119,7 +132,8 @@ func (b *Bot) setState(running bool, err string) {
 func (b *Bot) Status() Status {
 	token, username, _ := b.opt.Store.TelegramToken()
 	linked, _ := b.opt.Store.CountTelegramLinks()
-	st := Status{Configured: token != "", Username: username, Linked: linked}
+	chats, _ := b.opt.Store.TelegramChats()
+	st := Status{Configured: token != "", Username: username, Linked: linked, Chats: len(chats)}
 	if st.Configured {
 		b.mu.Lock()
 		st.Running, st.Error = b.running, b.lastErr
@@ -182,6 +196,10 @@ func (b *Bot) NewLink(peerID string) (link string, expiresAt int64, err error) {
 // none set it waits, and setting, replacing or removing one in the panel takes
 // effect straight away.
 func (b *Bot) Run(ctx context.Context) {
+	b.mu.Lock()
+	b.runCtx = ctx
+	b.mu.Unlock()
+
 	for ctx.Err() == nil {
 		token, _, err := b.opt.Store.TelegramToken()
 		if err != nil {
@@ -277,6 +295,10 @@ func (b *Bot) errorChanged(msg string) bool {
 
 // handle answers one thing a customer sent.
 func (b *Bot) handle(ctx context.Context, c *client, u update) {
+	if u.CallbackQuery != nil {
+		b.handleTap(ctx, c, u.CallbackQuery)
+		return
+	}
 	m := u.Message
 	// Only a private chat is ever connected. In a group the link would attach
 	// the whole group — everyone in it, now and later — to one peer's usage.
@@ -293,6 +315,9 @@ func (b *Bot) handle(ctx context.Context, c *client, u update) {
 	switch {
 	case cmd == "/list":
 		b.list(ctx, c, m.Chat.ID)
+		return
+	case cmd == "/location":
+		b.offerLocations(ctx, c, m.Chat.ID)
 		return
 	case cmd != "/start" || len(fields) < 2:
 		b.reply(ctx, c, m.Chat.ID, msgs.Help)

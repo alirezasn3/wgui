@@ -241,6 +241,7 @@ func settingsFields(s *config.Settings) map[string]any {
 		"ipinfo":            &s.IPInfo,
 		"usageFlushSeconds": &s.UsageFlushSeconds,
 		"telegram":          &s.Telegram,
+		"locations":         &s.Locations,
 	}
 }
 

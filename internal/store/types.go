@@ -57,6 +57,10 @@ type Peer struct {
 	// LocalHandshakeAt is when this server last saw the peer, as opposed to
 	// LastHandshakeAt, which is when any server did.
 	LocalHandshakeAt int64 `json:"localHandshakeAt"`
+	// Location is where the peer's traffic leaves from, by the key of one of the
+	// locations in the settings. "" means it has never chosen; DefaultChoice, that
+	// it chose none of them.
+	Location string `json:"location"`
 
 	// Merged in by the API from the engine, never persisted.
 	TXSpeed int64 `json:"txSpeed"`

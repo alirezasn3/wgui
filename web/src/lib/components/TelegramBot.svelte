@@ -2,7 +2,7 @@
 	import { api } from '$lib/api';
 	import { app } from '$lib/app.svelte';
 	import { bytesToGib, gibToBytes } from '$lib/format';
-	import type { TelegramSettings, TelegramStatus } from '$lib/types';
+	import type { BroadcastStatus, TelegramSettings, TelegramStatus } from '$lib/types';
 	import { onMount } from 'svelte';
 	import Confirm from './Confirm.svelte';
 
@@ -19,15 +19,74 @@
 	let confirmRemove = $state(false);
 	let section = $state<HTMLElement | null>(null);
 
+	// A message to everyone. It is sent in the background by the bot, a chat at a
+	// time, so what the page shows is its progress, read as it goes.
+	const maxMessage = 4000;
+	let draft = $state('');
+	let broadcast = $state<BroadcastStatus | null>(null);
+	let confirmSend = $state(false);
+	let starting = $state(false);
+	let followTimer: ReturnType<typeof setInterval> | undefined;
+	// Characters, not UTF-16 units: a message in Persian is counted as Telegram does.
+	let left = $derived(maxMessage - [...draft].length);
+	let busy = $derived(broadcast?.state === 'sending');
+	let canSend = $derived(
+		!!draft.trim() && left >= 0 && !busy && !!status?.configured && (status?.chats ?? 0) > 0
+	);
+
 	onMount(() => {
 		void refresh();
+		void resumeBroadcast();
 		// The page this is on appears after its settings have loaded, which is
 		// after the browser has already tried to scroll to a link's #telegram.
 		if (location.hash === '#telegram') section?.scrollIntoView();
 		// Whether the bot is in touch with Telegram changes by itself.
 		const timer = setInterval(() => void refresh(), 15000);
-		return () => clearInterval(timer);
+		return () => {
+			clearInterval(timer);
+			clearInterval(followTimer);
+		};
 	});
+
+	// Picking up a broadcast that was started before this page was opened.
+	async function resumeBroadcast() {
+		try {
+			broadcast = await api.broadcastStatus();
+			if (broadcast.state === 'sending') follow();
+		} catch {
+			/* no bot here, or not an admin: there is simply nothing to show */
+		}
+	}
+
+	function follow() {
+		clearInterval(followTimer);
+		followTimer = setInterval(async () => {
+			try {
+				broadcast = await api.broadcastStatus();
+				if (broadcast.state !== 'sending') {
+					clearInterval(followTimer);
+					void refresh(); // chats that had blocked the bot are gone
+				}
+			} catch {
+				/* the next tick tries again */
+			}
+		}, 1000);
+	}
+
+	async function sendToEveryone() {
+		starting = true;
+		try {
+			broadcast = await api.broadcast(draft);
+			draft = '';
+			confirmSend = false;
+			follow();
+		} catch (e) {
+			confirmSend = false;
+			app.fail(e);
+		} finally {
+			starting = false;
+		}
+	}
 
 	async function refresh() {
 		try {
@@ -122,6 +181,28 @@
 		{
 			key: 'listEmpty',
 			label: 'What /list says when nothing is connected',
+			hint: ''
+		},
+		{
+			key: 'location',
+			label: 'What /location says above each subscription’s buttons',
+			hint: '{name} and {location}, the place it is in now. The buttons themselves are your locations’ names.',
+			rows: 3
+		},
+		{
+			key: 'locationChanged',
+			label: 'Answer when a customer chooses a location',
+			hint: '{name} and {location}. Shown briefly over the chat, so keep it short.'
+		},
+		{
+			key: 'locationNone',
+			label: 'What /location says when there is nothing to choose',
+			hint: 'When no locations are set up in Settings.',
+			rows: 1
+		},
+		{
+			key: 'locationGone',
+			label: 'Answer to a button for a location that was removed',
 			hint: ''
 		}
 	] as const;
@@ -277,7 +358,9 @@
 				Plain text, in whatever language your customers read. Customers can send the bot <span
 					class="font-mono">/list</span
 				>
-				to see where their subscriptions stand. Write
+				to see where their subscriptions stand, and
+				<span class="font-mono">/location</span>
+				to choose where their traffic leaves from. Write
 				<span class="font-mono">{'{name}'}</span> where a subscription's name should go; each box
 				says what else it can use. A link such as
 				<span class="font-mono">https://t.me/youradmin</span> becomes tappable, so this is the place to
@@ -300,7 +383,92 @@
 			{/each}
 		</div>
 	</details>
+
+	<!-- Message everyone -->
+	<div class="mt-5 border-t pt-4" style="border-color: var(--border)">
+		<h3 class="mb-1 text-xs font-semibold">Message everyone</h3>
+		<p class="mb-2 text-[11px]" style="color: var(--text-faint)">
+			Sends one message from the bot to every customer who has connected a subscription:
+			{status?.chats ?? 0} chat{status?.chats === 1 ? '' : 's'}. A customer with several
+			subscriptions gets it once. Plain text, in whatever language you write. Anyone who has blocked
+			the bot is disconnected, like a warning would have done.
+		</p>
+		<textarea
+			class="field text-sm"
+			dir="auto"
+			rows="4"
+			placeholder="What do you want to tell them?"
+			aria-label="Message to everyone"
+			bind:value={draft}
+			disabled={busy}
+		></textarea>
+		<div class="mt-1.5 flex flex-wrap items-center justify-between gap-2">
+			<span class="text-[11px]" style="color: {left < 0 ? 'var(--danger)' : 'var(--text-faint)'}">
+				{left < 0 ? `${-left} too many` : `${left} characters left`}
+			</span>
+			<button
+				class="btn btn-primary btn-sm"
+				onclick={() => (confirmSend = true)}
+				disabled={!canSend}
+			>
+				Send to {status?.chats ?? 0} chat{status?.chats === 1 ? '' : 's'}
+			</button>
+		</div>
+
+		{#if broadcast && broadcast.state !== 'idle'}
+			{@const handled = broadcast.sent + broadcast.failed + broadcast.blocked}
+			<div class="mt-3 rounded-md px-3 py-2.5 text-xs" style="background: var(--surface-2)">
+				{#if broadcast.state === 'sending'}
+					<div class="mb-1.5 font-medium" style="color: var(--text)">
+						Sending… {handled} of {broadcast.total}
+					</div>
+					<div class="h-1.5 overflow-hidden rounded-full" style="background: var(--surface-3)">
+						<div
+							class="h-full rounded-full transition-[width]"
+							style="width: {broadcast.total
+								? (handled / broadcast.total) * 100
+								: 0}%; background: var(--primary)"
+						></div>
+					</div>
+				{:else}
+					<div
+						class="font-medium"
+						style="color: {broadcast.state === 'failed' ? 'var(--danger)' : 'var(--success)'}"
+					>
+						{#if broadcast.state === 'done'}
+							Sent to {broadcast.sent} of {broadcast.total} chats.
+						{:else}
+							Stopped after {handled} of {broadcast.total} chats.
+						{/if}
+					</div>
+					{#if broadcast.error}
+						<p class="mt-1" style="color: var(--danger)">{broadcast.error}</p>
+					{/if}
+				{/if}
+				{#if broadcast.blocked > 0}
+					<p class="mt-1" style="color: var(--text-muted)">
+						{broadcast.blocked} had blocked the bot and {broadcast.blocked === 1 ? 'was' : 'were'} disconnected.
+					</p>
+				{/if}
+				{#if broadcast.failed > 0}
+					<p class="mt-1" style="color: var(--warning)">
+						{broadcast.failed} did not get it; the log says why.
+					</p>
+				{/if}
+			</div>
+		{/if}
+	</div>
 </section>
+
+<Confirm
+	open={confirmSend}
+	title="Send this to {status?.chats ?? 0} chat{status?.chats === 1 ? '' : 's'}?"
+	message="It goes out straight away and cannot be taken back. Check it twice: it is your voice, in your customers' phones."
+	confirmLabel="Send"
+	busy={starting}
+	onconfirm={sendToEveryone}
+	oncancel={() => (confirmSend = false)}
+/>
 
 <Confirm
 	open={confirmRemove}

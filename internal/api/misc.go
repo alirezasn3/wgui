@@ -138,6 +138,15 @@ func (s *Server) putSettings(c echo.Context) error {
 	}
 	incoming.Normalize()
 
+	// Refused rather than repaired: dropping a location that does not check out
+	// would take with it the choice of every customer who made it.
+	if err := incoming.Locations.AssignKeys(); err != nil {
+		return s.internalError(c, "naming a location", err)
+	}
+	if err := incoming.Locations.Validate(); err != nil {
+		return badRequest(c, "%s", err.Error())
+	}
+
 	// Settings are split. Two of them describe the box a server is — its public
 	// address and which endpoint its own configurations point at — and belong
 	// to whichever server is being edited. The rest is policy that every server
@@ -179,6 +188,7 @@ func (s *Server) putSettings(c echo.Context) error {
 		return s.internalError(c, "reloading settings", err)
 	}
 	s.setSettings(saved)
+	s.kickLocations()
 
 	s.log.Info("settings updated", "by", cl.Name)
 	return c.JSON(http.StatusOK, saved)

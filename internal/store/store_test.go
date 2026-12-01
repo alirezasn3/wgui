@@ -708,12 +708,15 @@ func TestSecretsRoundTripAndStayOutOfSettings(t *testing.T) {
 		t.Fatalf("got %q, ok %v, err %v", got, ok, err)
 	}
 
-	// Overwriting replaces rather than failing on the primary key.
-	if err := s.PutSecret("tls.cert", []byte("second")); err != nil {
+	// Overwriting replaces rather than failing on the primary key. The value is
+	// distinctive on purpose: it is searched for in the settings below, so an
+	// ordinary word would be found in the settings' own wording.
+	const overwritten = "overwritten-secret-7f3a9c"
+	if err := s.PutSecret("tls.cert", []byte(overwritten)); err != nil {
 		t.Fatalf("overwrite: %v", err)
 	}
-	if got, _, _ := s.Secret("tls.cert"); string(got) != "second" {
-		t.Errorf("got %q after overwrite, want \"second\"", got)
+	if got, _, _ := s.Secret("tls.cert"); string(got) != overwritten {
+		t.Errorf("got %q after overwrite, want %q", got, overwritten)
 	}
 
 	// Secrets live in their own table, so nothing here can reach the settings
@@ -723,7 +726,7 @@ func TestSecretsRoundTripAndStayOutOfSettings(t *testing.T) {
 		t.Fatalf("load settings: %v", err)
 	}
 	if b, _ := json.Marshal(settings); bytes.Contains(b, []byte("BEGIN CERTIFICATE")) ||
-		bytes.Contains(b, []byte("second")) {
+		bytes.Contains(b, []byte(overwritten)) {
 		t.Error("a secret leaked into the settings the API exposes")
 	}
 }

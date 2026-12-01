@@ -19,6 +19,7 @@ import (
 	"wgui/internal/certs"
 	"wgui/internal/config"
 	"wgui/internal/engine"
+	"wgui/internal/location"
 	"wgui/internal/mongomig"
 	"wgui/internal/monitor"
 	"wgui/internal/nodesync"
@@ -249,6 +250,14 @@ func run(opt options) error {
 	srv.SetUpdater(updater)
 	go updater.Run(ctx)
 
+	// Where customers have chosen their traffic should leave from, kept true on
+	// this server's router. Every server runs one — each has its own router, or
+	// none, and a choice reaches all of them by being replicated with the peers —
+	// and it does nothing until a connection to a router is set up in Settings.
+	locations := location.New(location.Options{Store: st, Log: log, Settings: srv.Settings})
+	srv.SetLocations(locations)
+	go locations.Run(ctx)
+
 	// The warning bot belongs to the master. Two servers reading one bot's
 	// messages take them from each other, and every warning would go out twice;
 	// a node's panel carries what it needs to the master instead.
@@ -258,6 +267,9 @@ func run(opt options) error {
 			Log:      log,
 			Settings: srv.Settings,
 			API:      version.TelegramAPI,
+			// A customer choosing a location in Telegram reaches the router the
+			// same way one choosing it in the panel does.
+			LocationChanged: locations.Kick,
 		})
 		srv.SetTelegram(bot)
 		go bot.Run(ctx)
@@ -271,7 +283,12 @@ func run(opt options) error {
 			return err
 		}
 		sync.OnSettingsChanged(srv.ReloadSettings)
-		sync.OnSynced(eng.Kick)
+		// What a sync brings may change who should be reachable, and where each
+		// peer's traffic should leave from.
+		sync.OnSynced(func() {
+			eng.Kick()
+			locations.Kick()
+		})
 		sync.OnName(srv.LocalName)
 		// Writes made on this node's panel travel to the master rather than
 		// being applied here and replaced at the next sync.

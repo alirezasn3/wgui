@@ -85,6 +85,14 @@ type TelegramMessages struct {
 	// member lines when tables are on. Plain text, like the rest.
 	ListNameColumn string `json:"listNameColumn"`
 	ListUsedColumn string `json:"listUsedColumn"`
+	// Location heads each subscription's buttons in /location, with {name} and
+	// {location} the place it is in now. LocationChanged answers a tap. LocationNone
+	// is what /location says when there is nothing to choose, and LocationGone what
+	// a button says when the place on it has since been taken away.
+	Location        string `json:"location"`
+	LocationChanged string `json:"locationChanged"`
+	LocationNone    string `json:"locationNone"`
+	LocationGone    string `json:"locationGone"`
 }
 
 // TelegramSettings configure the warning bot. Its token is a secret and is
@@ -120,6 +128,7 @@ type Settings struct {
 	IPInfo            IPInfoSettings   `json:"ipinfo"`
 	UsageFlushSeconds int              `json:"usageFlushSeconds"`
 	Telegram          TelegramSettings `json:"telegram"`
+	Locations         LocationSettings `json:"locations"`
 }
 
 // DefaultSettings are written to the database on first run.
@@ -150,20 +159,25 @@ func DefaultSettings() Settings {
 			APIKeyHeader:  "Authorization",
 		},
 		UsageFlushSeconds: 10,
+		Locations:         LocationSettings{DefaultLabel: defaultLabel, Items: []Location{}},
 		Telegram: TelegramSettings{
 			WarnDays:       1,
 			WarnUsageBytes: 1 << 30,
 			Messages: TelegramMessages{
-				Linked:         "{name} is connected. You will get a message here before its data or time runs out.",
-				Invalid:        "That link is not valid any more. Ask for a new one.",
-				Help:           "I warn you before your data or time runs out. Send /list to see where your subscriptions stand. To connect a subscription, open the link you were given for it.",
-				ExpiryWarning:  "{name} expires on {expires}. Renew it before then to stay connected.",
-				UsageWarning:   "{name} has only {remaining} of data left. Top it up to stay connected.",
-				List:           "{name}\nData: {used} used of {allowed}, {remaining} left\nExpires: {expires}",
-				ListEmpty:      "No subscription is connected to this chat. Open the link you were given for one to connect it.",
-				ListMember:     "• {name}: {used}",
-				ListNameColumn: "Name",
-				ListUsedColumn: "Used",
+				Linked:          "{name} is connected. You will get a message here before its data or time runs out.",
+				Invalid:         "That link is not valid any more. Ask for a new one.",
+				Help:            "I warn you before your data or time runs out. Send /list to see where your subscriptions stand, or /location to choose where your traffic leaves from. To connect a subscription, open the link you were given for it.",
+				ExpiryWarning:   "{name} expires on {expires}. Renew it before then to stay connected.",
+				UsageWarning:    "{name} has only {remaining} of data left. Top it up to stay connected.",
+				List:            "{name}\nData: {used} used of {allowed}, {remaining} left\nExpires: {expires}",
+				ListEmpty:       "No subscription is connected to this chat. Open the link you were given for one to connect it.",
+				ListMember:      "• {name}: {used}",
+				ListNameColumn:  "Name",
+				ListUsedColumn:  "Used",
+				Location:        "{name}\nLocation: {location}\nChoose where your traffic leaves from:",
+				LocationChanged: "{name} now uses {location}. It takes effect within a few seconds.",
+				LocationNone:    "Choosing a location is not available.",
+				LocationGone:    "That location is not available any more. Send /location again.",
 			},
 		},
 	}
@@ -242,6 +256,7 @@ func (s *Settings) Normalize() {
 	}
 
 	s.Telegram.Normalize()
+	s.Locations.Normalize()
 }
 
 // Normalize repairs the bot's settings. A message left empty gets its default
@@ -262,6 +277,10 @@ func (t *TelegramSettings) Normalize() {
 		{&t.Messages.ListMember, &def.ListMember},
 		{&t.Messages.ListNameColumn, &def.ListNameColumn},
 		{&t.Messages.ListUsedColumn, &def.ListUsedColumn},
+		{&t.Messages.Location, &def.Location},
+		{&t.Messages.LocationChanged, &def.LocationChanged},
+		{&t.Messages.LocationNone, &def.LocationNone},
+		{&t.Messages.LocationGone, &def.LocationGone},
 	} {
 		text := strings.TrimSpace(*m.got)
 		if r := []rune(text); len(r) > maxMessageRunes {
